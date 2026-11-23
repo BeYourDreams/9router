@@ -15,7 +15,9 @@ const { KIRO_CLIENT_HEADERS, KIRO_IDE_VERSION } = await import("../../open-sse/c
 const { default: registry } = await import("../../open-sse/providers/registry/kiro.js");
 const { KiroExecutor } = await import("../../open-sse/executors/kiro.js");
 
-const VERSIONED_UA = /KiroIDE-\d+\.\d+\.\d+$/;
+const VERSIONED_UA = /KiroIDE-\d+\.\d+\.\d+(-[0-9a-f]{64})?$/;
+const RUNTIME_UA = /KiroIDE-\d+\.\d+\.\d+-[0-9a-f]{64}$/;
+const header = (headers, name) => Object.entries(headers).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
 
 describe("Kiro client fingerprint", () => {
   it("declares a KiroIDE-<semver> User-Agent in both forms", () => {
@@ -26,13 +28,15 @@ describe("Kiro client fingerprint", () => {
 
   it("ships the same fingerprint on the inference request", () => {
     const headers = new KiroExecutor().buildHeaders({ accessToken: "t" }, true, "");
-    assert.match(headers["User-Agent"], VERSIONED_UA);
-    assert.match(headers["X-Amz-User-Agent"], VERSIONED_UA);
+    assert.match(header(headers, "user-agent"), RUNTIME_UA);
+    assert.match(header(headers, "x-amz-user-agent"), RUNTIME_UA);
   });
 
   it("keeps the registry transport on that fingerprint", () => {
-    assert.equal(registry.transport.headers["User-Agent"], KIRO_CLIENT_HEADERS["User-Agent"]);
-    assert.equal(registry.transport.headers["X-Amz-User-Agent"], KIRO_CLIENT_HEADERS["X-Amz-User-Agent"]);
+    // The registry stays credential-free; the executor adds the per-account identity at call time.
+    assert.equal(registry.transport.headers["User-Agent"], undefined);
+    assert.equal(registry.transport.headers["X-Amz-User-Agent"], undefined);
+    assert.match(registry.transport.headers.Accept, /eventstream/);
   });
 
   // Kiro answers a slash-form token ("KiroIDE/1.4.154", "kiro-ide/1.0.0") with
@@ -45,7 +49,7 @@ describe("Kiro client fingerprint", () => {
         if (["node_modules", ".next", ".next-sandbox", "tests"].includes(entry.name)) continue;
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (/\.(js|mjs|cjs)$/.test(entry.name) && entry.name !== "kiro-client-fingerprint.test.js") {
+        else if (/\.(js|mjs|cjs)$/.test(entry.name) && !entry.name.endsWith(".test.js")) {
           const text = fs.readFileSync(full, "utf8");
           if (/KiroIDE\/|kiro-ide\//.test(text)) offenders.push(full);
         }

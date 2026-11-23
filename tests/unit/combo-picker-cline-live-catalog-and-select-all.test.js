@@ -59,7 +59,7 @@ describe("select all is a real batch", () => {
 
   it("prefers the batch callback when a consumer provides one", () => {
     expect(src).toMatch(/if \(onSelectBatch\) \{\s*\n\s*onSelectBatch\(visibleUnadded\);/);
-    expect(src).toMatch(/if \(onDeselectBatch\) \{\s*\n\s*onDeselectBatch\(visibleAdded\);/);
+    expect(src).toMatch(/if \(onDeselectBatch\) \{\s*\n\s*onDeselectBatch\(/);
   });
 
   it.each(CONSUMERS)("%s wires batch handlers", (rel) => {

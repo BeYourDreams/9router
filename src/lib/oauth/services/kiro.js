@@ -1,11 +1,10 @@
 import { KIRO_CONFIG, assertValidAwsRegion } from "../constants/oauth.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
-import { KIRO_CLIENT_HEADERS } from "open-sse/config/kiroClient.js";
+import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
 
 // oidc.*.amazonaws.com / *.kiro.dev RST Node's default TLS ClientHello on
-// DPI-shaped networks (ECONNRESET before the handshake) — the "fetch failed"
-// behind a failing Connect Kiro. proxyAwareFetch goes out on the single-curve
-// undici Agent (and honors HTTPS_PROXY) that gets through.
+// DPI-shaped networks — proxyAwareFetch uses the single-curve undici Agent
+// (and honors HTTPS_PROXY) that gets through.
 const fetch = proxyAwareFetch;
 
 /**
@@ -283,6 +282,7 @@ export class KiroService {
         "x-amz-target": "AmazonCodeWhispererService.ListAvailableProfiles",
         "Authorization": `Bearer ${accessToken}`,
         "Accept": "application/json",
+        ...buildKiroIdentityHeaders({ accessToken }),
       },
       body: JSON.stringify({ maxResults: 10 }),
     });
@@ -314,7 +314,7 @@ export class KiroService {
         "Authorization": `Bearer ${apiKey}`,
         "TokenType": "API_KEY",
         "Accept": "application/json",
-        ...KIRO_CLIENT_HEADERS,
+        ...buildKiroIdentityHeaders({ apiKey }),
       },
     });
 
@@ -370,6 +370,7 @@ export class KiroService {
         "x-amz-target": target,
         "Authorization": `Bearer ${accessToken}`,
         "Accept": "application/json",
+        ...buildKiroIdentityHeaders({ accessToken, providerSpecificData: { profileArn } }),
       },
       body: JSON.stringify({
         origin: "AI_EDITOR",

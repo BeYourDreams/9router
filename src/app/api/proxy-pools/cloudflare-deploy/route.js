@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createProxyPool } from "@/models";
+import { buildCloudflareWorkerUploadRequest } from "@/lib/cloudflare-worker-upload";
 
 // Relay worker source code deployed to Cloudflare
 const RELAY_WORKER_CODE = `
@@ -70,30 +71,21 @@ export async function POST(request) {
     // 1. Upload Worker Script
     const workerScriptUrl = `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/scripts/${projectName}`;
 
-    // ponytail: manual multipart — global FormData/fetch can omit/garble the boundary in some runtimes,
-    // causing Cloudflare 10001 'Content-Type must be ... multipart/form-data'. Ceiling: no file uploads; upgrade: form-data pkg.
-    const boundary = "----9router" + Date.now().toString(36) + Math.random().toString(36).slice(2);
-    const metadata = JSON.stringify({
-      main_module: "index.js",
-      compatibility_date: "2024-03-20",
-      observability: { enabled: true },
+    const { body: uploadBody, contentType: uploadContentType } = buildCloudflareWorkerUploadRequest({
+      scriptName: "index.js",
+      scriptContent: RELAY_WORKER_CODE,
+      bindings: [],
+      metadata: {
+        compatibility_date: "2024-03-20",
+        observability: { enabled: true },
+      },
     });
-    const uploadBody =
-      `--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="metadata"; filename="metadata.json"\r\n` +
-      `Content-Type: application/json\r\n\r\n` +
-      metadata + `\r\n` +
-      `--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="index.js"; filename="index.js"\r\n` +
-      `Content-Type: application/javascript+module\r\n\r\n` +
-      RELAY_WORKER_CODE + `\r\n` +
-      `--${boundary}--\r\n`;
 
     const uploadRes = await fetch(workerScriptUrl, {
       method: "PUT",
       headers: {
         Authorization: `Bearer ${apiToken}`,
-        "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        "Content-Type": uploadContentType,
       },
       body: uploadBody,
     });

@@ -160,6 +160,9 @@ import p162 from "./ling-web.js";
 import p165 from "./modelscope.js";
 import p167 from "./sensenova-intl.js";
 import p168 from "./synthetic.js";
+import p169 from "./opendesign-go.js";
+import p170 from "./deeprelay.js";
+import p171 from "./qwencloud.js";
 export default [
   p0,
   p1,
@@ -319,4 +322,7 @@ export default [
   p165,
   p167,
   p168,
+  p169,
+  p170,
+  p171,
 ];
