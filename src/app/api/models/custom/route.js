@@ -25,6 +25,13 @@ function sanitizeTransport(transport, type) {
   return transport.trim();
 }
 
+function sanitizeUpstreamModelId(upstreamModelId) {
+  if (typeof upstreamModelId !== "string") return null;
+  const trimmed = upstreamModelId.trim();
+  if (!trimmed || trimmed.length > 256 || /[\r\n\0]/.test(trimmed)) return null;
+  return trimmed;
+}
+
 // GET /api/models/custom - List all custom models
 export async function GET() {
   try {
@@ -41,18 +48,19 @@ export async function GET() {
 export async function POST(request) {
   try {
     const body = await request.json();
-    const { providerAlias, name, caps, transport, type = "llm" } = body;
+    const { providerAlias, name, caps, transport, type = "llm", upstreamModelId } = body;
     const ids = Array.isArray(body.ids) ? body.ids : [body.id];
     if (!providerAlias || ids.length === 0 || ids.some((id) => !id || typeof id !== "string")) {
       return NextResponse.json({ error: "providerAlias and id (or ids[]) required" }, { status: 400 });
     }
     const cleanCaps = sanitizeCaps(caps);
     const cleanTransport = sanitizeTransport(transport, type);
+    const cleanUpstreamModelId = sanitizeUpstreamModelId(upstreamModelId);
     let added = 0;
     for (const id of [...new Set(ids)]) {
       // `name` only makes sense for a single model; a bulk import keeps id-as-name.
       const rowName = ids.length === 1 ? name : undefined;
-      const ok = await addCustomModel({ providerAlias, id, type, name: rowName, ...(cleanCaps ? { caps: cleanCaps } : {}), ...(cleanTransport ? { transport: cleanTransport } : {}) });
+      const ok = await addCustomModel({ providerAlias, id, type, name: rowName, ...(cleanCaps ? { caps: cleanCaps } : {}), ...(cleanTransport ? { transport: cleanTransport } : {}), ...(cleanUpstreamModelId ? { upstreamModelId: cleanUpstreamModelId } : {}) });
       if (ok) added += 1;
     }
     return NextResponse.json({ success: true, added, count: ids.length });

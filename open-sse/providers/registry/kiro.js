@@ -1,5 +1,3 @@
-import { KIRO_CLIENT_HEADERS } from "../../config/kiroClient.js";
-
 export default {
   id: "kiro",
   alias: "kr",
@@ -30,7 +28,6 @@ export default {
     headers: {
       "Content-Type": "application/json",
       Accept: "application/vnd.amazon.eventstream",
-      ...KIRO_CLIENT_HEADERS,
     },
     tokenUrl: "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken",
     authUrl: "https://prod.us-east-1.auth.desktop.kiro.dev",
