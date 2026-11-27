@@ -1,8 +1,26 @@
 // Public API barrel — all DB functions
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
+import { getProviderModels, getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
+
+// The UI keys disabled models by provider alias (or provider id for prefixed
+// compatible providers); mirror that here so backup/restore speaks the same key.
+function modelStorageKey(providerId) {
+  return isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId)
+    ? providerId
+    : getProviderAlias(providerId);
+}
+
+function knownModelIds(key, customModels) {
+  return [...new Set([
+    ...getProviderModels(key).map(m => m.id),
+    ...getModelsByProviderId(key).map(m => m.id),
+    ...customModels.filter(m => m.providerAlias === key && (m.kind || m.type || "llm") === "llm").map(m => m.id),
+  ])].filter(Boolean);
+}
 
 // Settings
 export {
@@ -86,12 +104,28 @@ export async function exportDb() {
     customModels: [],
     mitmAlias: {},
     pricing: {},
+    enabledModels: {},
   };
 
+  const disabled = {};
+  for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'disabledModels'`)) disabled[r.key] = parseJson(r.value, []);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'modelAliases'`)) out.modelAliases[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'customModels'`)) out.customModels.push(parseJson(r.value));
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'mitmAlias'`)) out.mitmAlias[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'pricing'`)) out.pricing[r.key] = parseJson(r.value);
+
+  // Backups carry an allow-list only. Anything disabled locally is simply left
+  // out of that list; the disabled list itself is never exported.
+  const keys = new Set([
+    ...out.providerConnections.map(c => modelStorageKey(c.provider)),
+    ...out.customModels.map(m => m.providerAlias),
+    ...Object.keys(disabled),
+  ]);
+  for (const key of keys) {
+    const off = new Set(disabled[key] || []);
+    const on = knownModelIds(key, out.customModels).filter(id => !off.has(id));
+    if (on.length) out.enabledModels[key] = on;
+  }
 
   return out;
 }
@@ -110,7 +144,7 @@ export async function importDb(payload) {
     db.run(`DELETE FROM proxyPools`);
     db.run(`DELETE FROM apiKeys`);
     db.run(`DELETE FROM combos`);
-    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing')`);
+    db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing', 'disabledModels')`);
 
     // Settings
     if (payload.settings) {
@@ -171,6 +205,32 @@ export async function importDb(payload) {
     }
     for (const [provider, models] of Object.entries(payload.pricing || {})) {
       db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('pricing', ?, ?)`, [provider, stringifyJson(models || {})]);
+    }
+    // Restore from the allow-list: a model absent from it is disabled by
+    // default. Backups written before enabledModels existed carry no choice,
+    // so they leave every model enabled.
+    if (payload.enabledModels !== undefined) {
+      if (!payload.enabledModels || typeof payload.enabledModels !== "object" || Array.isArray(payload.enabledModels)) {
+        throw new Error("enabledModels must be an object");
+      }
+      const enabled = payload.enabledModels;
+      for (const [key, ids] of Object.entries(enabled)) {
+        if (!Array.isArray(ids)) throw new Error(`enabledModels ${key}: expected an array`);
+      }
+      const customModels = [];
+      for (const r of db.all(`SELECT value FROM kv WHERE scope = 'customModels'`)) customModels.push(parseJson(r.value, {}));
+      const keys = new Set([
+        ...Object.keys(enabled),
+        ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
+        ...customModels.map(m => m.providerAlias),
+      ]);
+      for (const key of keys) {
+        const on = new Set(enabled[key] || []);
+        const off = knownModelIds(key, customModels).filter(id => !on.has(id));
+        if (off.length) {
+          db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('disabledModels', ?, ?)`, [key, stringifyJson(off)]);
+        }
+      }
     }
   });
 
