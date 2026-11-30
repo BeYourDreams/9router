@@ -12,7 +12,20 @@ export const NOUS_OAUTH_SCOPE = "inference:invoke inference:mint_agent_key";
 // validating a Portal key or OAuth token never consumes paid credits. Only
 // successful inference proves the Bearer credential was accepted; Nous can
 // return 4xx responses before authentication (e.g. 402 when Authorization is absent).
-export const NOUS_VALIDATION_MODEL = "poolside/laguna-xs-2.1:free";
+// Fallback for a dead catalogue fetch. An unknown model returns 404 before
+// authentication, so the probe model must come from the live catalogue.
+export const NOUS_VALIDATION_MODEL = "upstage/solar-mini4:free";
+export async function resolveNousValidationModel() {
+  try {
+    const response = await fetch(NOUS_MODELS_URL, { signal: AbortSignal.timeout(5000) });
+    if (response.ok) {
+      const models = normalizeNousFreeModels(await response.json());
+      const model = models.find((m) => m.id === NOUS_VALIDATION_MODEL) || models[0];
+      if (model) return model.id;
+    }
+  } catch { /* fall through to the known-good fallback */ }
+  return NOUS_VALIDATION_MODEL;
+}
 
 const asPositiveInteger = (value) => {
   const parsed = Number(value);
@@ -90,7 +103,7 @@ export function normalizeNousFreeModels(payload) {
  * tests. Nous exposes /models publicly, so only an authenticated inference
  * request can prove that a Portal API key or OAuth token is accepted.
  */
-export function createNousApiKeyProbe(apiKey) {
+export function createNousApiKeyProbe(apiKey, model = NOUS_VALIDATION_MODEL) {
   return {
     url: NOUS_CHAT_COMPLETIONS_URL,
     options: {
@@ -100,7 +113,7 @@ export function createNousApiKeyProbe(apiKey) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: NOUS_VALIDATION_MODEL,
+        model,
         messages: [{ role: "user", content: "ping" }],
         max_tokens: 1,
         stream: false,
