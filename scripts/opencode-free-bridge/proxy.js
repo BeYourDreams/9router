@@ -33,6 +33,13 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
+// The bridge owns egress through UPSTREAM_PROXY_URL / the panel. Ambient
+// HTTP_PROXY variables are not part of that contract: when the system proxy
+// goes away, Bun still dials it and "direct" silently becomes ECONNREFUSED.
+// Drop them at load so direct really means direct; explicit egress still wins.
+for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"])
+  delete process.env[name];
+
 const CONFIG_FILE_NAME = "proxy.json";
 const HEALTH_FILE_NAME = "pool-health.json";
 const HEALTH_VERSION = 1;
