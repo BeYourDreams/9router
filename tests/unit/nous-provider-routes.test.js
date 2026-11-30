@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   NOUS_CHAT_COMPLETIONS_URL,
+  NOUS_MODELS_URL,
   NOUS_VALIDATION_MODEL,
 } from "../../open-sse/services/nous.js";
 import { parseModel } from "../../open-sse/services/model.js";
@@ -53,6 +54,14 @@ const makeResponse = (status) => new Response(JSON.stringify({ status }), {
   headers: { "Content-Type": "application/json" },
 });
 
+const makeModelsResponse = () => new Response(JSON.stringify({
+  data: [{ id: NOUS_VALIDATION_MODEL, pricing: { prompt: "0", completion: "0" } }],
+}), { status: 200, headers: { "Content-Type": "application/json" } });
+
+const mockProbe = (status) => {
+  global.fetch.mockResolvedValueOnce(makeModelsResponse()).mockResolvedValueOnce(makeResponse(status));
+};
+
 const makeValidationRequest = () => new Request("http://localhost/api/providers/validate", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
@@ -62,7 +71,7 @@ const makeValidationRequest = () => new Request("http://localhost/api/providers/
 describe("Nous route wiring (API key + OAuth)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    global.fetch = vi.fn();
+    global.fetch = vi.fn().mockResolvedValue(makeModelsResponse());
     mocks.resolveConnectionProxyConfig.mockResolvedValue({});
     mocks.testProxyUrl.mockResolvedValue({ ok: true });
     mocks.updateProviderConnection.mockResolvedValue(undefined);
@@ -86,15 +95,16 @@ describe("Nous route wiring (API key + OAuth)", () => {
     global.fetch = originalFetch;
   });
 
-  it("validates a new key through chat rather than the public models endpoint", async () => {
-    global.fetch.mockResolvedValue(makeResponse(200));
+  it("validates a new key through chat using a live free model", async () => {
+    mockProbe(200);
 
     const response = await validateProvider(makeValidationRequest());
     const payload = await response.json();
 
     expect(payload).toEqual({ valid: true, error: null });
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    const [url, options] = global.fetch.mock.calls[0];
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(global.fetch.mock.calls[0][0]).toBe(NOUS_MODELS_URL);
+    const [url, options] = global.fetch.mock.calls[1];
     expect(url).toBe(NOUS_CHAT_COMPLETIONS_URL);
     expect(options).toMatchObject({
       method: "POST",
@@ -110,15 +120,35 @@ describe("Nous route wiring (API key + OAuth)", () => {
     });
   });
 
+  it("follows the live free catalogue when the fallback model is retired", async () => {
+    global.fetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        data: [{ id: "stepfun/step-3.7-flash:free", pricing: { prompt: "0", completion: "0" } }],
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(makeResponse(200));
+
+    const response = await validateProvider(makeValidationRequest());
+    expect((await response.json()).valid).toBe(true);
+    expect(JSON.parse(global.fetch.mock.calls[1][1].body).model).toBe("stepfun/step-3.7-flash:free");
+  });
+
+  it("falls back when the live catalogue is unavailable", async () => {
+    global.fetch.mockResolvedValueOnce(makeResponse(500)).mockResolvedValueOnce(makeResponse(200));
+
+    const response = await validateProvider(makeValidationRequest());
+    expect((await response.json()).valid).toBe(true);
+    expect(JSON.parse(global.fetch.mock.calls[1][1].body).model).toBe(NOUS_VALIDATION_MODEL);
+  });
+
   it("distinguishes rejected keys from inconclusive non-success responses", async () => {
-    global.fetch.mockResolvedValueOnce(makeResponse(401));
+    mockProbe(401);
     const rejected = await validateProvider(makeValidationRequest());
     expect(await rejected.json()).toEqual({
       valid: false,
       error: "Invalid or inactive API key",
     });
 
-    global.fetch.mockResolvedValueOnce(makeResponse(402));
+    mockProbe(402);
     const paymentRequired = await validateProvider(makeValidationRequest());
     expect(await paymentRequired.json()).toEqual({
       valid: false,
@@ -127,7 +157,7 @@ describe("Nous route wiring (API key + OAuth)", () => {
   });
 
   it("uses the same authenticated probe for saved API-key connection tests", async () => {
-    global.fetch.mockResolvedValue(makeResponse(200));
+    mockProbe(200);
 
     const result = await testSingleConnection("nous-connection");
 
@@ -156,7 +186,7 @@ describe("Nous route wiring (API key + OAuth)", () => {
       expiresAt: new Date(Date.now() + 3600_000).toISOString(),
       providerSpecificData: {},
     });
-    global.fetch.mockResolvedValue(makeResponse(200));
+    mockProbe(200);
 
     const result = await testSingleConnection("nous-oauth-conn");
 
@@ -189,8 +219,10 @@ describe("Nous route wiring (API key + OAuth)", () => {
       headers: { "Content-Type": "application/json" },
     }));
 
+    const request = new Request("http://localhost/api/providers/nous-connection/models");
+    request.nextUrl = new URL(request.url);
     const response = await listProviderModels(
-      new Request("http://localhost/api/providers/nous-connection/models"),
+      request,
       { params: Promise.resolve({ id: "nous-connection" }) },
     );
     const payload = await response.json();

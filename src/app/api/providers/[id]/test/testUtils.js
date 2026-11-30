@@ -16,6 +16,7 @@ import {
   createNousApiKeyProbe,
   getNousApiKeyValidationError,
   isNousApiKeyAccepted,
+  resolveNousValidationModel,
 } from "open-sse/services/nous.js";
 import {
   refreshProviderCredentials,
@@ -670,7 +671,7 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
       case "nous": {
         // /models is public on Nous; a minimal chat request is required to
         // distinguish an accepted Portal key from an arbitrary Bearer value.
-        const probe = createNousApiKeyProbe(connection.apiKey);
+        const probe = createNousApiKeyProbe(connection.apiKey, await resolveNousValidationModel());
         const res = await fetchWithConnectionProxy(probe.url, {
           ...probe.options,
           signal: AbortSignal.timeout(8000),
