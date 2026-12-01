@@ -26,6 +26,10 @@ export default {
   hasProviderSpecificData: true,
   transport: {
     baseUrl: "https://api-inference.modelscope.cn/v1/chat/completions",
+    // ModelScope holds an overloaded model ~10s before returning 503, so the
+    // default 3×503 retry (≈34s) blows past the 15s dashboard test budget and
+    // shows "timeout" instead of the real error. Fail fast instead.
+    retry: { 503: { attempts: 0 } },
     validateUrl: "https://api-inference.modelscope.cn/v1/models",
     // The catalogue is public and OpenAI-shaped (no key needed), so the model
     // list stays current instead of rotting in the seed set below.
