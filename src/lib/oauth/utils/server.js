@@ -1,6 +1,6 @@
 import http from "http";
 import { URL } from "url";
-import { CODEX_CONFIG, WINDSURF_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
+import { CODEX_CONFIG, DEEPAI_CONFIG, WINDSURF_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 
 // Loopback origin guard for local callback proxies.
 // Legit OAuth redirects are top-level navigations (no `Origin` header); a cross-site
@@ -867,3 +867,118 @@ export function stopXiaomiMimoProxy() {
   xiaomiMimoSessions.clear();
 }
 
+
+// ───────────────────────────────────────────────────────────────────────────
+// DeepAI Code loopback sign-in. Same shape as the Windsurf proxy, but the
+// callback PATH is fixed by upstream (/auth-callback) and only the port is
+// ours — the authorize URL carries `port=`, not a redirect_uri.
+// ───────────────────────────────────────────────────────────────────────────
+
+let deepaiProxyServer = null;
+let deepaiProxyTimeout = null;
+let deepaiProxyPort = null;
+let deepaiSession = null;
+
+export function registerDeepaiSession({ state }) {
+  if (!state) return false;
+  deepaiSession = { state, status: "pending", createdAt: Date.now() };
+  return true;
+}
+export function getDeepaiSessionStatus(state) {
+  if (!deepaiSession) return null;
+  if (state && deepaiSession.state !== state) return null;
+  return deepaiSession;
+}
+export function clearDeepaiSession(state) {
+  if (!state || (deepaiSession && deepaiSession.state === state)) deepaiSession = null;
+}
+export function deepaiCallbackUrl() {
+  return deepaiProxyPort
+    ? `http://127.0.0.1:${deepaiProxyPort}${DEEPAI_CONFIG.callbackPath}`
+    : null;
+}
+
+export function startDeepaiProxy() {
+  return new Promise((resolve) => {
+    const done = () => resolve({
+      success: true,
+      port: deepaiProxyPort,
+      callbackUrl: `http://127.0.0.1:${deepaiProxyPort}${DEEPAI_CONFIG.callbackPath}`,
+    });
+    if (deepaiProxyServer) {
+      done();
+      return;
+    }
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url, "http://localhost");
+      if (url.pathname !== DEEPAI_CONFIG.callbackPath) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      const respond = (success, message) => {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(renderCodexResultPage(success, message));
+      };
+      // Anti-CSRF: only top-level navigations (no Origin) or loopback Origin.
+      if (!isLoopbackOrigin(req.headers.origin)) {
+        respond(false, "Cross-origin callback rejected");
+        return;
+      }
+      const session = deepaiSession;
+      if (!session) {
+        respond(false, "No active DeepAI login session");
+        return;
+      }
+      const cbState = url.searchParams.get("state") || "";
+      if (session.state && cbState && cbState !== session.state) {
+        session.status = "error";
+        session.error = "DeepAI callback state mismatch";
+        respond(false, session.error);
+        stopDeepaiProxy();
+        return;
+      }
+      try {
+        const { exchangeTokens } = await import("../providers.js");
+        const { createProviderConnection } = await import("@/models");
+        const tokenData = await exchangeTokens(
+          "deepai",
+          `${url.pathname}?${url.searchParams.toString()}`,
+          null,
+          null,
+          session.state,
+        );
+        const connection = await createProviderConnection({
+          provider: "deepai",
+          authType: "api_key",
+          ...tokenData,
+          testStatus: "active",
+        });
+        session.status = "done";
+        session.connectionId = connection.id;
+        session.email = connection.email;
+        respond(true, "DeepAI Code connected. You can close this window.");
+      } catch (err) {
+        session.status = "error";
+        session.error = err?.message || String(err);
+        respond(false, session.error);
+      } finally {
+        stopDeepaiProxy();
+      }
+    });
+    server.listen(0, "127.0.0.1", () => {
+      deepaiProxyServer = server;
+      deepaiProxyPort = server.address().port;
+      deepaiProxyTimeout = setTimeout(() => stopDeepaiProxy(), DEEPAI_CONFIG.oauthTimeoutMs);
+      done();
+    });
+    server.on("error", (err) => resolve({ success: false, reason: err.message }));
+  });
+}
+
+export function stopDeepaiProxy() {
+  console.log(`[deepai oauth] stopping (port ${deepaiProxyPort || "-"})`);
+  if (deepaiProxyTimeout) { clearTimeout(deepaiProxyTimeout); deepaiProxyTimeout = null; }
+  if (deepaiProxyServer) { deepaiProxyServer.close(); deepaiProxyServer = null; }
+  deepaiProxyPort = null;
+}

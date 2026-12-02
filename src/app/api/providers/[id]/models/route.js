@@ -20,6 +20,7 @@ import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import codexProvider from "open-sse/providers/registry/codex.js";
 import { resolveCodeBuddyCnModels } from "open-sse/services/codebuddyModels.js";
+import { fetchDeepAIModels } from "open-sse/services/deepai.js";
 
 /**
  * Fill in what the provider omitted, in the field names the pickers already read.
@@ -331,6 +332,36 @@ const PROVIDER_MODELS_CONFIG = {
   },
   // CommandCode's catalog URL needs no auth, but the route's token guard above
   // still requires a configured connection, so an empty key cannot enumerate it.
+  // DeepAI Code: /deepai_code/models needs the Api-Key plus the desktop lane
+  // headers, so it goes through the same service the executor uses instead of
+  // the plain config path. Egress must match inference — the free Theos pool is
+  // bound to the machine fingerprint and the exit IP.
+  deepai: {
+    customResolver: async (connection, { freeOnly = false } = {}) => {
+      const proxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+      const apiKey = connection.apiKey || connection.accessToken || "";
+      let models = [];
+      try {
+        models = await fetchDeepAIModels({
+          apiKey,
+          proxyOptions: {
+            connectionProxyEnabled: proxy.connectionProxyEnabled === true,
+            connectionProxyUrl: proxy.connectionProxyUrl || "",
+            connectionNoProxy: proxy.connectionNoProxy || "",
+            vercelRelayUrl: proxy.vercelRelayUrl || "",
+            strictProxy: proxy.strictProxy === true,
+          },
+        });
+      } catch (err) {
+        return {
+          models: getStaticProviderModels("deepai"),
+          warning: `DeepAI catalogue fetch failed (${err?.message || err}); showing the built-in free set.`,
+        };
+      }
+      if (!models.length) return { models: getStaticProviderModels("deepai") };
+      return { models: freeOnly ? models.filter((m) => m.tier === "free") : models };
+    },
+  },
   commandcode: {
     customResolver: async () => {
       const result = await resolveCommandCodeModels();

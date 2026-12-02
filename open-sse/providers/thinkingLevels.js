@@ -42,6 +42,9 @@ const CLAUDE_NO_XHIGH = ["none", "low", "medium", "high", "max"];
 const AG_CLAUDE_5_5_LEVELS = ["low", "medium", "high", "max"];
 // Model-name pattern overrides (glob, first match wins) — more precise than format default.
 const PATTERN_THINKING = [
+  // DeepAI Code accepts reasoning_effort none|low|medium|high and 400s on
+  // minimal/xhigh, so cap the picker even though the wire format is "openai".
+  { provider: "deepai", pattern: "*", levels: ["none", "low", "medium", "high"] },
   // Gemini 4 Neon & Hydrogen support xhigh in addition to low/medium/high (no minimal/none).
   { pattern: "*gemini-4-neon*", levels: ["low", "medium", "high", "xhigh"] },
   { pattern: "*gemini-4-hydrogen*", levels: ["low", "medium", "high", "xhigh"] },

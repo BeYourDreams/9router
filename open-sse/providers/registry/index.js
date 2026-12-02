@@ -163,6 +163,7 @@ import p168 from "./synthetic.js";
 import p169 from "./opendesign-go.js";
 import p170 from "./deeprelay.js";
 import p171 from "./qwencloud.js";
+import p172 from "./deepai.js";
 export default [
   p0,
   p1,
@@ -325,4 +326,5 @@ export default [
   p169,
   p170,
   p171,
+  p172,
 ];

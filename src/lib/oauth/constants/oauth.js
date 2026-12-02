@@ -198,6 +198,16 @@ export const NOUS_CONFIG = {
   scope: "inference:invoke inference:mint_agent_key",
 };
 
+// DeepAI Code — RFC 8252 loopback sign-in that mints an inference Api-Key.
+// The callback path is fixed upstream (only the port is ours to choose), and
+// the upstream requires a 64-hex state. Google/Apple accounts only.
+export const DEEPAI_CONFIG = {
+  signInUrl: "https://api.deepai.org/deepai_code/desktop_auth/",
+  exchangeUrl: "https://api.deepai.org/deepai_code/desktop_auth/exchange/",
+  callbackPath: "/auth-callback",
+  oauthTimeoutMs: 600_000,
+};
+
 // OAuth timeout (5 minutes)
 export const OAUTH_TIMEOUT = 300000;
 
@@ -228,4 +238,5 @@ export const PROVIDERS = {
   GLM: "glm",
   ZED: "zed",
   NOUS: "nous",
+  DEEPAI: "deepai",
 };

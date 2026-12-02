@@ -37,6 +37,12 @@ import {
   registerXiaomiMimoSession,
   getXiaomiMimoSessionStatus,
   clearXiaomiMimoSession,
+  startDeepaiProxy,
+  stopDeepaiProxy,
+  registerDeepaiSession,
+  getDeepaiSessionStatus,
+  clearDeepaiSession,
+  deepaiCallbackUrl,
 } from "@/lib/oauth/utils/server";
 import { detectIdeInstalled } from "@/lib/oauth/utils/ideDetect";
 import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
@@ -119,6 +125,22 @@ export async function GET(request, { params }) {
         });
       }
 
+      // DeepAI Code: upstream fixes the callback path (/auth-callback) and takes
+      // only a "port=", so the generic PKCE state (43-char base64url) is replaced
+      // with the 64-hex value upstream demands.
+      if (provider === "deepai") {
+        const cb = searchParams.get("redirect_uri") || deepaiCallbackUrl();
+        if (!cb) return NextResponse.json({ error: "DeepAI callback server is not running" }, { status: 400 });
+        const deepai = getProvider("deepai");
+        const state = crypto.randomBytes(32).toString("hex");
+        return NextResponse.json({
+          authUrl: deepai.buildAuthUrl(deepai.config, cb, state),
+          state,
+          redirectUri: cb,
+          flowType: deepai.flowType,
+        });
+      }
+
       const redirectUri = searchParams.get("redirect_uri") || "http://localhost:8080/callback";
       // Collect provider-specific meta params (e.g. gitlab passes baseUrl, clientId, clientSecret)
       const reservedParams = new Set(["redirect_uri"]);
@@ -148,6 +170,10 @@ export async function GET(request, { params }) {
       }
       if (provider === "xiaomi-mimo") {
         const result = await startXiaomiMimoProxy();
+        return NextResponse.json(result);
+      }
+      if (provider === "deepai") {
+        const result = await startDeepaiProxy();
         return NextResponse.json(result);
       }
       if (!["codex", "xai"].includes(provider)) {
@@ -183,6 +209,7 @@ export async function GET(request, { params }) {
       else if (provider === "xai") session = getXaiSessionStatus(state);
       else if (provider === "codex") session = getCodexSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
+      else if (provider === "deepai") session = getDeepaiSessionStatus(state);
       else return NextResponse.json({ error: "Poll only supported for codex/xai/windsurf/zed/xiaomi-mimo" }, { status: 400 });
       if (!session) return NextResponse.json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
@@ -199,6 +226,7 @@ export async function GET(request, { params }) {
         }
         if (provider === "windsurf") clearWindsurfSession(state);
         else if (provider === "zed") clearZedSession(state);
+        else if (provider === "deepai") clearDeepaiSession(state);
         else if (provider === "xai") clearXaiSession(state);
         else clearCodexSession(state);
         return NextResponse.json(payload);
@@ -212,7 +240,8 @@ export async function GET(request, { params }) {
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "codex") stopCodexProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
-      else return NextResponse.json({ error: "Proxy only supported for codex/xai/windsurf/zed/xiaomi-mimo" }, { status: 400 });
+      else if (provider === "deepai") stopDeepaiProxy();
+      else return NextResponse.json({ error: "Proxy only supported for codex/xai/windsurf/zed/xiaomi-mimo/deepai" }, { status: 400 });
       return NextResponse.json({ success: true });
     }
 
@@ -356,6 +385,7 @@ export async function POST(request, { params }) {
       if (!state) return NextResponse.json({ error: "Missing state" }, { status: 400 });
       let ok = false;
       if (provider === "windsurf") ok = registerWindsurfSession({ state });
+      else if (provider === "deepai") ok = registerDeepaiSession({ state });
       else if (provider === "zed") ok = registerZedSession({ state, codeVerifier: body?.codeVerifier, systemId: body?.systemId });
       else return NextResponse.json({ error: "register-session only supported for windsurf/zed" }, { status: 400 });
       return NextResponse.json({ success: ok });
@@ -423,6 +453,37 @@ export async function POST(request, { params }) {
           clearXiaomiMimoSession(state);
           stopXiaomiMimoProxy();
           return NextResponse.json({ error: err.message }, { status: 500 });
+        }
+      }
+
+      // DeepAI: paste fallback (popup blocked) — code is the raw code or the
+      // full callback URL. The proxy path does the same thing server-side.
+      if (provider === "deepai") {
+        const raw = typeof code === "string" ? code.trim() : "";
+        if (!raw) return NextResponse.json({ error: "Missing DeepAI code or callback URL" }, { status: 400 });
+        try {
+          const tokenData = await exchangeTokens("deepai", raw, null, null, state);
+          const connection = await createProviderConnection({
+            provider: "deepai",
+            authType: "api_key",
+            ...tokenData,
+            testStatus: "active",
+          });
+          clearDeepaiSession(state);
+          stopDeepaiProxy();
+          return NextResponse.json({
+            success: true,
+            connection: {
+              id: connection.id,
+              provider: connection.provider,
+              email: connection.email,
+              displayName: connection.displayName,
+            },
+          });
+        } catch (err) {
+          clearDeepaiSession(state);
+          stopDeepaiProxy();
+          throw err;
         }
       }
 
