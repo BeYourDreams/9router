@@ -7,7 +7,9 @@ import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 
 // Providers using the dynamic-port local callback proxy.
 // Browser OAuth: popup → auto callback → auto exchange → poll-status.
-const PROXY_OAUTH_PROVIDERS = new Set(["windsurf", "zed"]);
+// deepai: upstream hardcodes the callback path (/auth-callback) and only takes
+// a port, so it fits this flow with the path supplied server-side.
+const PROXY_OAUTH_PROVIDERS = new Set(["windsurf", "zed", "deepai"]);
 
 // Providers offering a paste-token fallback (import-token flow).
 // UX warns if the IDE (which issues the token) is not installed.

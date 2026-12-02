@@ -908,8 +908,7 @@
     "quirks": {
       "forceAutoToolChoiceModels": [
         "muse-spark-1.3-contributor-free"
-      ],
-      "reasoningAliasFields": true
+      ]
     },
     "format": "openai",
     "category": "free"
@@ -963,16 +962,11 @@
   "sensenova": {
     "baseUrl": "https://token.sensenova.cn/v1/chat/completions",
     "validateUrl": "https://token.sensenova.cn/v1/models",
-    "format": "openai",
-    "category": "apikey"
-  },
-  "sensenova": {
-    "baseUrl": "https://token.sensenova.cn/v1/chat/completions",
-    "validateUrl": "https://token.sensenova.cn/v1/models",
     "quirks": {
       "reasoningAliasFields": true
     },
-    "format": "openai"
+    "format": "openai",
+    "category": "apikey"
   },
   "together": {
     "baseUrl": "https://api.together.xyz/v1/chat/completions",
@@ -1348,7 +1342,7 @@
     "tokenUrl": "https://account.minimax.cn/oauth2/token"
   },
   "minimax-code-global": {
-    "baseUrl": "https://agent.minimax.io/mavis/api/v1/llm/v1/messages",
+    "baseUrl": "https://agent.minimaxi.com/mavis/api/v1/llm/v1/messages",
     "format": "claude",
     "thinkingFormat": "claude-adaptive",
     "headers": {
@@ -1366,7 +1360,7 @@
     },
     "category": "oauth",
     "clientId": "mcode-public",
-    "tokenUrl": "https://account.minimax.io/oauth2/token"
+    "tokenUrl": "https://account.minimaxi.com/oauth2/token"
   },
   "bedrock": {
     "baseUrl": "https://bedrock-runtime.{region}.amazonaws.com",
@@ -1494,10 +1488,20 @@
     "format": "openai",
     "category": "free"
   },
-  "runcrate": {
-    "baseUrl": "https://api.runcrate.ai/v1/chat/completions",
-    "validateUrl": "https://www.runcrate.ai/api/v1/billing/balance",
-    "format": "openai"
+  "modelscope": {
+    "baseUrl": "https://api-inference.modelscope.cn/v1/chat/completions",
+    "retry": {
+      "503": {
+        "attempts": 0
+      }
+    },
+    "validateUrl": "https://api-inference.modelscope.cn/v1/models",
+    "modelsFetcher": {
+      "url": "https://api-inference.modelscope.cn/v1/models",
+      "type": "openai"
+    },
+    "format": "openai",
+    "category": "freeTier"
   },
   "sensenova-intl": {
     "baseUrl": "https://token.sensenova.ai/v1/chat/completions",
@@ -1505,7 +1509,8 @@
     "quirks": {
       "reasoningAliasFields": true
     },
-    "format": "openai"
+    "format": "openai",
+    "category": "apikey"
   },
   "synthetic": {
     "baseUrl": "https://api.synthetic.new/openai/v1/chat/completions",
@@ -1513,7 +1518,8 @@
     "usage": {
       "url": "https://api.synthetic.new/v2/quotas"
     },
-    "format": "openai"
+    "format": "openai",
+    "category": "apikey"
   },
   "opendesign-go": {
     "baseUrl": "https://amr-link.open-design.ai/v1/chat/completions",
@@ -1534,6 +1540,7 @@
       "url": "https://amr-api.open-design.ai/api/v1/workspaces"
     },
     "format": "openai",
+    "category": "apikey",
     "transports": [
       {
         "format": "openai",
@@ -1577,6 +1584,7 @@
       "scheme": "bearer"
     },
     "format": "openai",
+    "category": "apikey",
     "transports": [
       {
         "format": "openai",
@@ -1615,6 +1623,7 @@
       "preserveCacheControl": true
     },
     "format": "openai",
+    "category": "apikey",
     "transports": [
       {
         "format": "openai",
@@ -1635,8 +1644,10 @@
         "auth": {
           "combined": true,
           "header": "x-api-key",
-          "scheme": "raw"
-        }
+          "scheme": "raw",
+          "anthropicVersion": true
+        },
+        "thinkingFormat": "claude-adaptive"
       },
       {
         "format": "openai-responses",
@@ -1648,5 +1659,28 @@
         }
       }
     ]
+  },
+  "deepai": {
+    "baseUrl": "https://api.deepai.org/deepai_code/chat/completions",
+    "format": "openai",
+    "validateUrl": "https://api.deepai.org/deepai_code/models",
+    "headers": {
+      "User-Agent": "node",
+      "Accept": "*/*",
+      "Accept-Language": "*",
+      "Sec-Fetch-Mode": "cors"
+    },
+    "auth": {
+      "combined": true,
+      "header": "Api-Key",
+      "scheme": "raw"
+    },
+    "retry": {
+      "409": {
+        "attempts": 2,
+        "delayMs": 3000
+      }
+    },
+    "category": "freeTier"
   }
 }

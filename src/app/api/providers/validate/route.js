@@ -14,6 +14,7 @@ import {
   isNousApiKeyAccepted,
   resolveNousValidationModel,
 } from "open-sse/services/nous.js";
+import { createDeepAIKeyProbe, getDeepAIKeyValidationError, isDeepAIKeyAccepted } from "open-sse/services/deepai.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
@@ -341,6 +342,15 @@ export async function POST(request) {
           });
           isValid = isNousApiKeyAccepted(res.status);
           if (!isValid) error = getNousApiKeyValidationError(res.status);
+          break;
+        }
+        case "deepai": {
+          // /models is key-guarded and free to call; the generic probe below
+          // would send Authorization: Bearer, which upstream ignores.
+          const probe = createDeepAIKeyProbe(apiKey);
+          const res = await fetch(probe.url, { ...probe.options, signal: AbortSignal.timeout(8000) });
+          isValid = isDeepAIKeyAccepted(res.status);
+          if (!isValid) error = getDeepAIKeyValidationError(res.status);
           break;
         }
         case "glm":

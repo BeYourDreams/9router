@@ -11,6 +11,11 @@ import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
 import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
+  createDeepAIKeyProbe,
+  getDeepAIKeyValidationError,
+  isDeepAIKeyAccepted,
+} from "open-sse/services/deepai.js";
+import {
   NOUS_CHAT_COMPLETIONS_URL,
   NOUS_VALIDATION_MODEL,
   createNousApiKeyProbe,
@@ -681,6 +686,16 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
           valid,
           error: valid ? null : getNousApiKeyValidationError(res.status),
         };
+      }
+      case "deepai": {
+        // The key rides Api-Key, not Bearer — a generic probe reads as no key.
+        const probe = createDeepAIKeyProbe(connection.apiKey);
+        const res = await fetchWithConnectionProxy(probe.url, {
+          ...probe.options,
+          signal: AbortSignal.timeout(8000),
+        }, effectiveProxy);
+        const valid = isDeepAIKeyAccepted(res.status);
+        return { valid, error: valid ? null : getDeepAIKeyValidationError(res.status) };
       }
       case "glm": {
         const res = await fetchWithConnectionProxy("https://api.z.ai/api/anthropic/v1/messages", {

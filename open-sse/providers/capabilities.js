@@ -483,6 +483,16 @@ export const PROVIDER_CAPABILITIES = {
     "MiniMax-M2.7":               { reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 128000 },
     "MiniMax-M2.7-highspeed":     { reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 128000 },
   },
+  // DeepAI Code free lane. contextWindow is what /deepai_code/models ships
+  // (320000, not the 1M the landing page advertises); reasoning models take a
+  // plain OpenAI reasoning_effort of none|low|medium|high.
+  "deepai": {
+    "glm-5.3-flash":        { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 320000, maxOutput: 131072 },
+    "deepseek-v4.1-flash":  { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 320000, maxOutput: 131072 },
+    "mimo-2.6-flash":       { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 320000, maxOutput: 131072 },
+    "qwen-3.8-flash":       { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 320000, maxOutput: 128000 },
+    "gpt-6-luna":           { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 320000, maxOutput: 128000 },
+  },
   // Nous Research Portal free-tier models (probed live against https://inference-api.nousresearch.com/v1/models).
   "nous": {
     "meituan/longcat-2.0:free":         { tools: true, reasoning: true, thinkingFormat: "nous", contextWindow: 1048756, maxOutput: 262144 },
