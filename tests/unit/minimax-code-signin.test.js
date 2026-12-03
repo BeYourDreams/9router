@@ -274,6 +274,41 @@ it("retries a day that recorded a date but nothing claimed (done:false)", async 
     expect(r.claimed).toBe(true);
   });
 
+  it("force-refreshes and retries once when the claim is refused", async () => {
+    const now = new Date(2026, 0, 5, 10, 0).getTime();
+    const signin = vi.fn()
+      .mockResolvedValueOnce({ ok: false, authExpired: true, error: "signin status: the sign-in was refused (HTTP 401)" })
+      .mockResolvedValueOnce({ ok: true, claimed: true, points: 1000 });
+    const refreshAndUpdateCredentials = vi.fn(async (c) => ({ connection: { ...c, accessToken: "rotated" } }));
+    const deps = {
+      resolveConnectionProxyConfig: async () => ({}),
+      refreshAndUpdateCredentials,
+      signin,
+      updateConnection: vi.fn(async () => ({})),
+    };
+    const r = await checkinConnection({ id: "retry", provider: "minimax-code", accessToken: "stale" }, deps, now);
+    expect(refreshAndUpdateCredentials.mock.calls[0][1]).toBe(false);
+    expect(refreshAndUpdateCredentials.mock.calls[1][1]).toBe(true); // forced
+    expect(signin).toHaveBeenCalledTimes(2);
+    expect(signin.mock.calls[1][0].accessToken).toBe("rotated");
+    expect(r).toEqual({ claimed: true, points: 1000, alreadyClaimed: false });
+  });
+
+  it("retries the claim only once after a refusal", async () => {
+    const now = new Date(2026, 0, 5, 10, 0).getTime();
+    const signin = vi.fn(async () => ({ ok: false, authExpired: true, error: "account: the sign-in was refused (HTTP 401)" }));
+    const deps = {
+      resolveConnectionProxyConfig: async () => ({}),
+      refreshAndUpdateCredentials: vi.fn(async (c) => ({ connection: c })),
+      signin,
+      updateConnection: vi.fn(async () => ({})),
+    };
+    const r = await checkinConnection({ id: "gone", provider: "minimax-code" }, deps, now);
+    expect(signin).toHaveBeenCalledTimes(2);
+    expect(r.authExpired).toBe(true);
+    expect(deps.updateConnection).not.toHaveBeenCalled();
+  });
+
   it("does not seal the day when today is not claimable yet (done:false)", async () => {
     const now = new Date(2026, 0, 5, 10, 0).getTime();
     const updateConnection = vi.fn(async () => ({}));

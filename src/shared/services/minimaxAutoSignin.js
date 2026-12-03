@@ -78,9 +78,10 @@ export async function checkinConnection(conn, deps, nowMs = Date.now()) {
   // Keep the token fresh before the call — the sign-in endpoint needs a live
   // bearer, and refresh also rotates a near-expiry OAuth token uniformly.
   let connection = conn;
+  let proxyOptions = null;
   try {
     const proxyCfg = await deps.resolveConnectionProxyConfig(conn.providerSpecificData);
-    const proxyOptions = {
+    proxyOptions = {
       connectionProxyEnabled: proxyCfg.connectionProxyEnabled === true,
       connectionProxyUrl: proxyCfg.connectionProxyUrl || "",
       connectionNoProxy: proxyCfg.connectionNoProxy || "",
@@ -95,7 +96,23 @@ export async function checkinConnection(conn, deps, nowMs = Date.now()) {
     return { error: `refresh failed: ${e.message}` };
   }
 
-  const result = await deps.signin(connection);
+  let result = await deps.signin(connection);
+
+  // A refusal despite a token the database still calls unexpired: MiniMax
+  // revokes/rotates out of band (single-use refresh tokens, shared with the
+  // desktop app), while the soft refresh above only fires inside the
+  // refresh-lead window (5 min of a 12 h token). Without a forced rotation the
+  // claim kept re-sending the dead bearer on every tick for the rest of the day
+  // — "sign-in expired, re-authorize" with a perfectly good refresh token.
+  // One forced refresh + one retry, same as the usage lane does for quota.
+  if (!result?.ok && result?.authExpired) {
+    try {
+      const r = await deps.refreshAndUpdateCredentials(connection, true, proxyOptions);
+      result = await deps.signin(r.connection || connection);
+    } catch (e) {
+      console.warn(`[AutoSignin] ${key}: refresh after refusal failed: ${e.message}`);
+    }
+  }
 
   if (!result?.ok) {
     g.failureCache[key] = nowMs;
