@@ -689,7 +689,6 @@ export async function refreshMiniMaxCodeToken(provider, refreshToken, log) {
         // only if the answer oddly omits it.
         refreshToken: data.refresh_token || refreshToken,
         expiresIn: data.expires_in,
-        _previousRefreshToken: refreshToken,
       };
     } catch (error) {
       log?.error?.("TOKEN_REFRESH", `Error refreshing MiniMax token (${provider}): ${error.message}`);
