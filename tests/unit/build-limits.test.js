@@ -7,36 +7,42 @@ const env = (o = {}) => ({ ...o });
 const GB = 1024 ** 3;
 
 describe("buildLimits", () => {
-  it("caps heap and keeps one core free by default (memory is the failure mode)", () => {
-    const { heapMb, jobs } = buildLimits(env(), 16 * GB, 8);
+  it("caps heap and defaults conservatively (memory is the failure mode)", () => {
+    const { heapMb, jobs } = buildLimits(env(), 16 * GB, 8, 16 * GB);
     expect(heapMb).toBe(6553);          // ~40% of 16GB
-    expect(jobs).toBe(7);               // cores-1: always leave one physical core free
+    expect(jobs).toBe(4);               // min(cores-1=7, free/4GB=4)
   });
 
   it("never drops below one job even on a single-core box", () => {
-    expect(buildLimits(env(), 16 * GB, 1).jobs).toBe(1);
+    expect(buildLimits(env(), 16 * GB, 1, 16 * GB).jobs).toBe(1);
   });
 
   it("never exceeds 8GB of heap no matter how much RAM the box has", () => {
-    expect(buildLimits(env(), 128 * GB, 32).heapMb).toBe(8192);
+    expect(buildLimits(env(), 128 * GB, 32, 128 * GB).heapMb).toBe(8192);
   });
 
   it("keeps a floor of 2GB heap so a small box still finishes", () => {
-    expect(buildLimits(env(), 2 * GB, 1).heapMb).toBe(2048);
+    expect(buildLimits(env(), 2 * GB, 1, 2 * GB).heapMb).toBe(2048);
   });
 
-  it("honours explicit overrides", () => {
-    const l = buildLimits(env({ NINEROUTER_BUILD_HEAP_MB: "3000", NINEROUTER_BUILD_JOBS: "2" }), 16 * GB, 8);
-    expect(l).toEqual({ heapMb: 3000, jobs: 2 });
+  it("caps jobs by free RAM to avoid thrash on a busy box", () => {
+    // 6 cores, 20GB total, but only 4.3GB free: keep it to 1 job.
+    expect(buildLimits(env(), 20 * GB, 6, 4.3 * GB).jobs).toBe(1);
+    expect(buildLimits(env(), 20 * GB, 6, 8.5 * GB).jobs).toBe(2);
+  });
+
+  it("honours explicit overrides, even when free RAM is low", () => {
+    const l = buildLimits(env({ NINEROUTER_BUILD_HEAP_MB: "3000", NINEROUTER_BUILD_JOBS: "4" }), 16 * GB, 8, 2 * GB);
+    expect(l).toEqual({ heapMb: 3000, jobs: 4 });
   });
 
   it("NINEROUTER_BUILD_MEM=0 lifts every cap", () => {
-    expect(buildLimits(env({ NINEROUTER_BUILD_MEM: "0" }), 16 * GB, 8)).toBeNull();
+    expect(buildLimits(env({ NINEROUTER_BUILD_MEM: "0" }), 16 * GB, 8, 1 * GB)).toBeNull();
   });
 
   it("ignores garbage env values instead of setting --max-old-space-size=NaN", () => {
-    const l = buildLimits(env({ NINEROUTER_BUILD_HEAP_MB: "abc", NINEROUTER_BUILD_JOBS: "0" }), 16 * GB, 8);
+    const l = buildLimits(env({ NINEROUTER_BUILD_HEAP_MB: "abc", NINEROUTER_BUILD_JOBS: "0" }), 16 * GB, 8, 16 * GB);
     expect(Number.isFinite(l.heapMb)).toBe(true);
-    expect(l.jobs).toBe(7);
+    expect(l.jobs).toBe(4);
   });
 });

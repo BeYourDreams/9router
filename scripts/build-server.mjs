@@ -12,8 +12,8 @@
 // Every number is env-overridable — these are defaults, not a ceiling you can
 // only raise by editing this file:
 //   NINEROUTER_BUILD_HEAP_MB   per-process V8 heap cap (default: auto, see below)
-//   NINEROUTER_BUILD_JOBS      parallelism/worker cap (default: cores-1, so the
-//                              build always leaves one physical core free)
+//   NINEROUTER_BUILD_JOBS      parallelism/worker cap (default: cores-1, also
+//                              capped by free RAM at ~4GB/job to avoid thrash)
 //   NINEROUTER_BUILD_MEM=0     lift everything (raw `next build` behaviour)
 //
 // `node <next-cli>` (scripts/spawn.mjs) instead of `npx next` for the same
@@ -22,7 +22,7 @@
 // Deliberately NOT used: experimental.webpackMemoryOptimizations /
 // webpackBuildWorker — this project builds with Turbopack, they don't apply.
 
-import { cpus, totalmem } from "node:os";
+import { cpus, freemem, totalmem } from "node:os";
 import { runNext } from "./spawn.mjs";
 import { resolveDistDir, withoutSandbox } from "./dist-dir.mjs";
 import { copyStandaloneAssets } from "./copy-standalone-assets.mjs";
@@ -31,12 +31,12 @@ const HEAP_CAP_MB = 8192; // more only delays the OOM, it doesn't prevent it
 const HEAP_FLOOR_MB = 2048; // below this the build thrashes instead of finishing
 // Memory is the failure mode (an OOM kill loses the build); CPU is only a
 // preference. By default the build keeps ONE physical core free (jobs =
-// coreCount - 1) so the resident server / dev server / browser keep a core to
-// run on; set NINEROUTER_BUILD_JOBS to override or to "0" semantics via
+// coreCount - 1) and also caps jobs to available free RAM (~4GB/job) so a
+// busy box doesn't thrash; set NINEROUTER_BUILD_JOBS to override, or
 // NINEROUTER_BUILD_MEM=0 to lift every cap.
 
 /** Caps for the build child env, or null when disabled. Pure — unit-tested. */
-export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCount = cpus().length) {
+export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCount = cpus().length, freeMemBytes = freemem()) {
   if (env.NINEROUTER_BUILD_MEM === "0") return null;
   const heapFromEnv = Number.parseInt(env.NINEROUTER_BUILD_HEAP_MB, 10);
   const jobsFromEnv = Number.parseInt(env.NINEROUTER_BUILD_JOBS, 10);
@@ -47,9 +47,15 @@ export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCou
   // Keep one physical core free for the rest of the machine unless the caller
   // pins jobs explicitly. coreCount here is logical (cpus().length); on HT
   // boxes that is already >= physical, so subtracting one still leaves a core.
-  const jobs = Number.isFinite(jobsFromEnv) && jobsFromEnv > 0
-    ? jobsFromEnv
-    : Math.max(1, coreCount - 1);
+  // Also cap by free RAM (~4GB/job): Turbopack + Node workers thrash when they
+  // outrun available memory, which is slower than fewer jobs. Explicit override wins.
+  let jobs;
+  if (Number.isFinite(jobsFromEnv) && jobsFromEnv > 0) {
+    jobs = jobsFromEnv;
+  } else {
+    const memJobs = Math.max(1, Math.floor(freeMemBytes / (4 * 1024 ** 3)));
+    jobs = Math.max(1, Math.min(coreCount - 1, memJobs));
+  }
   return { heapMb, jobs };
 }
 
