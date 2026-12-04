@@ -176,13 +176,14 @@ const comboRotationState = (globalThis.__9rComboRotation ??= new Map());
  * Enables sticky fallback: the next request starts at the model that last
  * answered, then walks forward through the list, wrapping around, until one
  * succeeds. Storing the name (not an index) keeps the pointer correct when the
- * combo's member list or order is edited. Scoped to the local calendar day: the
- * first request after midnight starts again from the combo's own order.
+ * combo's member list or order is edited. Scoped to the UTC calendar day: the
+ * first request after 00:00 UTC starts again from the combo's own order.
  * @type {Map<string, { model: string, day: string }>}
  */
 const comboFallbackIndex = (globalThis.__9rComboFallback ??= new Map());
 
-const dayKey = () => new Date().toDateString();
+// UTC calendar day, so the daily reset lands on 00:00 UTC regardless of server TZ.
+const dayKey = () => new Date().toISOString().slice(0, 10);
 
 function rememberFallbackModel(comboName, modelStr) {
   if (comboName) comboFallbackIndex.set(comboName, { model: modelStr, day: dayKey() });

@@ -1,7 +1,7 @@
 // Fallback strategy remembers the member that last answered so the next
-// request keeps prompt cache warm. That pointer is now day-scoped: after local
-// midnight the combo starts again from its own configured order, so a stuck
-// member cannot own the combo forever.
+// request keeps prompt cache warm. That pointer is now day-scoped: after 00:00
+// UTC (not local midnight) the combo starts again from its own configured
+// order, so a stuck member cannot own the combo forever.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleComboChat, resetComboModelCooldowns, resetComboRotation } from "../../open-sse/services/combo.js";
@@ -40,8 +40,8 @@ describe("combo fallback — order resets daily", () => {
     resetComboRotation();
   });
 
-  it("remembers within a day, then starts from the top the next day", async () => {
-    vi.setSystemTime(new Date("2026-05-01T10:00:00"));
+  it("remembers within a UTC day, then starts from the top after 00:00 UTC", async () => {
+    vi.setSystemTime(new Date("2026-05-01T10:00:00Z"));
 
     // Day 1: first member rejects the request, second answers -> pointer = model-b.
     const day1 = vi.fn(async (_b, m) => (m === MODELS[0] ? requestScoped400() : ok()));
@@ -53,8 +53,15 @@ describe("combo fallback — order resets daily", () => {
     expect((await run(sameDay)).status).toBe(200);
     expect(sameDay.mock.calls.map(([, m]) => m)).toEqual([MODELS[1]]);
 
-    // Next day: pointer dropped, order is the combo's own again.
-    vi.setSystemTime(new Date("2026-05-02T00:05:00"));
+    // Still the same UTC day (23:30Z is already the next local day east of UTC):
+    // pointer kept.
+    vi.setSystemTime(new Date("2026-05-01T23:30:00Z"));
+    const late = vi.fn(async () => ok());
+    expect((await run(late)).status).toBe(200);
+    expect(late.mock.calls.map(([, m]) => m)).toEqual([MODELS[1]]);
+
+    // Past 00:00 UTC: pointer dropped, order is the combo's own again.
+    vi.setSystemTime(new Date("2026-05-02T00:05:00Z"));
     const nextDay = vi.fn(async (_b, m) => (m === MODELS[0] ? requestScoped400() : ok()));
     expect((await run(nextDay)).status).toBe(200);
     expect(nextDay.mock.calls.map(([, m]) => m)).toEqual(MODELS);
