@@ -14,6 +14,7 @@ import {
   clearStickyComboSession,
   orderModelsByChoice,
 } from "./systemoneRouter.js";
+import { getAdapterSync } from "@/lib/db/driver.js";
 
 /**
  * Per-model cooldown store for combo fallback.
@@ -185,15 +186,102 @@ const comboFallbackIndex = (globalThis.__9rComboFallback ??= new Map());
 // UTC calendar day, so the daily reset lands on 00:00 UTC regardless of server TZ.
 const dayKey = () => new Date().toISOString().slice(0, 10);
 
+// Combo position persistence scopes in the shared `kv` table (no schema change).
+const KV_SCOPE_ROTATION = "comboRotation";
+const KV_SCOPE_FALLBACK = "comboFallback";
+
+let rotationLoaded = false;
+let fallbackLoaded = false;
+
+function loadRotationState() {
+  if (rotationLoaded) return;
+  rotationLoaded = true;
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try {
+    const rows = db.all(`SELECT key, value FROM kv WHERE scope = ?`, [KV_SCOPE_ROTATION]);
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (parsed && typeof parsed.index === "number") {
+          comboRotationState.set(row.key, {
+            index: parsed.index,
+            consecutiveUseCount: typeof parsed.consecutiveUseCount === "number" ? parsed.consecutiveUseCount : 0,
+          });
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
+function persistRotationEntry(key, state) {
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try {
+    db.run(`INSERT INTO kv(scope, key, value) VALUES(?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, [KV_SCOPE_ROTATION, key, JSON.stringify(state)]);
+  } catch {}
+}
+
+function deleteRotationEntry(key) {
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try { db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [KV_SCOPE_ROTATION, key]); } catch {}
+}
+
+function loadFallbackState() {
+  if (fallbackLoaded) return;
+  fallbackLoaded = true;
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  const today = dayKey();
+  try {
+    const rows = db.all(`SELECT key, value FROM kv WHERE scope = ?`, [KV_SCOPE_FALLBACK]);
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.value);
+        if (parsed && parsed.model && typeof parsed.day === "string" && parsed.day === today) {
+          comboFallbackIndex.set(row.key, { model: parsed.model, day: parsed.day });
+        } else {
+          db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [KV_SCOPE_FALLBACK, row.key]);
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
+function persistFallbackEntry(key, entry) {
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try {
+    db.run(`INSERT INTO kv(scope, key, value) VALUES(?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value`, [KV_SCOPE_FALLBACK, key, JSON.stringify(entry)]);
+  } catch {}
+}
+
+function deleteFallbackEntry(key) {
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try { db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [KV_SCOPE_FALLBACK, key]); } catch {}
+}
+
+function dbAllKvDelete(scope) {
+  let db;
+  try { db = getAdapterSync(); } catch { return; }
+  try { db.run(`DELETE FROM kv WHERE scope = ?`, [scope]); } catch {}
+}
+
 function rememberFallbackModel(comboName, modelStr) {
-  if (comboName) comboFallbackIndex.set(comboName, { model: modelStr, day: dayKey() });
+  if (!comboName) return;
+  comboFallbackIndex.set(comboName, { model: modelStr, day: dayKey() });
+  persistFallbackEntry(comboName, { model: modelStr, day: dayKey() });
 }
 
 function recallFallbackModel(comboName) {
+  loadFallbackState();
   const entry = comboFallbackIndex.get(comboName);
   if (!entry) return null;
   if (entry.day !== dayKey()) {
     comboFallbackIndex.delete(comboName);
+    deleteFallbackEntry(comboName);
     return null;
   }
   return entry.model;
@@ -324,6 +412,7 @@ export function getRotatedModels(models, comboName, strategy, stickyLimit = 1) {
 
   const rotationKey = comboName || "__default__";
   const normalizedStickyLimit = normalizeStickyLimit(stickyLimit);
+  loadRotationState();
   const existingState = comboRotationState.get(rotationKey);
   const state = typeof existingState === "number"
     ? { index: existingState, consecutiveUseCount: 0 }
@@ -334,15 +423,13 @@ export function getRotatedModels(models, comboName, strategy, stickyLimit = 1) {
   const nextUseCount = state.consecutiveUseCount + 1;
 
   if (nextUseCount >= normalizedStickyLimit) {
-    comboRotationState.set(rotationKey, {
-      index: (currentIndex + 1) % models.length,
-      consecutiveUseCount: 0,
-    });
+    const nextState = { index: (currentIndex + 1) % models.length, consecutiveUseCount: 0 };
+    comboRotationState.set(rotationKey, nextState);
+    persistRotationEntry(rotationKey, nextState);
   } else {
-    comboRotationState.set(rotationKey, {
-      index: currentIndex,
-      consecutiveUseCount: nextUseCount,
-    });
+    const nextState = { index: currentIndex, consecutiveUseCount: nextUseCount };
+    comboRotationState.set(rotationKey, nextState);
+    persistRotationEntry(rotationKey, nextState);
   }
 
   return rotatedModels;
@@ -356,6 +443,8 @@ export function resetComboRotation(comboName) {
   if (comboName) {
     comboRotationState.delete(comboName);
     comboFallbackIndex.delete(comboName);
+    deleteRotationEntry(comboName);
+    deleteFallbackEntry(comboName);
     clearStickyComboSession(comboName);
     for (const key of comboModelCooldownStore.keys()) {
       if (key.startsWith(`${comboName}:`)) comboModelCooldownStore.delete(key);
@@ -367,6 +456,8 @@ export function resetComboRotation(comboName) {
     // A parked member is skipped before the order is even walked, so leaving
     // cooldowns behind makes "start at the first model again" visibly false.
     comboModelCooldownStore.clear();
+    dbAllKvDelete(KV_SCOPE_ROTATION);
+    dbAllKvDelete(KV_SCOPE_FALLBACK);
   }
 }
 
@@ -561,12 +652,17 @@ export async function handleComboChat({
   }
 
   // Auto-switch: float models that satisfy the request's required capabilities to the front.
+  // When auto-switch reorders, the first model is a capability fit, not the combo's
+  // configured start — a successful capability-fit model must not poison the fallback
+  // pointer for the next request that may not need that capability.
+  let autoSwitched = false;
   if (autoSwitch) {
     const required = detectRequiredCapabilities(body);
     if (required.size > 0) {
       const reordered = reorderByCapabilities(rotatedModels, required);
       if (reordered[0] !== rotatedModels[0]) {
         log.info("COMBO", `auto-switch for [${[...required].join(",")}] → ${reordered[0]}`);
+        autoSwitched = true;
       }
       rotatedModels = reordered;
     }
@@ -604,6 +700,11 @@ export async function handleComboChat({
   for (let i = 0; i < rotatedModels.length; i++) {
     const modelStr = rotatedModels[i];
     log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
+    // Remember at dispatch time (not after success) so a "Reset All" during an
+    // in-flight request isn't clobbered by a late success write-back. Auto-switched
+    // requests are excluded: their fronted model is a capability fit, not the combo's
+    // configured start, and must not poison the pointer for non-capability requests.
+    if (comboStrategy === "fallback" && !autoSwitched) rememberFallbackModel(comboName, modelStr);
 
     try {
       const result = await handleSingleModel(body, modelStr);
@@ -653,15 +754,11 @@ export async function handleComboChat({
           }
 
           log.info("COMBO", `Model ${modelStr} succeeded`);
-          // Update fallback index to remember this successful model
-          if (comboStrategy === "fallback") rememberFallbackModel(comboName, modelStr);
           return result;
         }
 
         if (peeked.outcome === "content") {
           log.info("COMBO", `Model ${modelStr} succeeded${peeked.timedOut ? " (peek deadline; committed)" : ""}`);
-          // Update fallback index to remember this successful model
-          if (comboStrategy === "fallback") rememberFallbackModel(comboName, modelStr);
           return peeked.response;
         }
 
@@ -672,8 +769,6 @@ export async function handleComboChat({
         const isLast = i === rotatedModels.length - 1;
         if (isNoRetryFinish(peeked.finishReason) || isLast) {
           log.warn("COMBO", `Model ${modelStr} returned empty (${reasonLabel}) — ${isNoRetryFinish(peeked.finishReason) ? "no-retry class" : "last candidate"}, returning as-is`);
-          // Update fallback index for last candidate success
-          if (comboStrategy === "fallback") rememberFallbackModel(comboName, modelStr);
           return peeked.response;
         }
 
