@@ -29,7 +29,7 @@ const ALIAS_TOKENS = [
   "brx","bedrock-xai","bedrock-grok",
   "nous","nous-portal","nous-research","ns",
   "odg","opendesign","opendesign-go","dr","relay","deeprelay",
-  "qc","qctp","qwencloud","qwen-cloud",
+  "qc","qctp","qwencloud","qwen-cloud","amd",
 ];
 
 // Sort idToAlias by key — runtime accesses by key, order is irrelevant (content-based)

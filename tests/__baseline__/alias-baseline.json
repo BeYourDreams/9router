@@ -141,7 +141,8 @@
     "qc": "qwencloud",
     "qctp": "qwencloud",
     "qwencloud": "qwencloud",
-    "qwen-cloud": "qwencloud"
+    "qwen-cloud": "qwencloud",
+    "amd": "amd"
   },
   "idToAlias": {
     "agnes": "agnes",
@@ -149,6 +150,7 @@
     "alicode-intl": "alicode-intl",
     "alims-intl": "alims-intl",
     "alitp-intl": "alitp-intl",
+    "amd": "amd",
     "anthropic": "anthropic",
     "antigravity": "ag",
     "api-airforce": "af",
@@ -313,6 +315,7 @@
     "alicode-intl",
     "alims-intl",
     "alitp-intl",
+    "amd",
     "anthropic",
     "assemblyai",
     "atria",
