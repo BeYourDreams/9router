@@ -164,6 +164,7 @@ import p169 from "./opendesign-go.js";
 import p170 from "./deeprelay.js";
 import p171 from "./qwencloud.js";
 import p172 from "./deepai.js";
+import p173 from "./amd.js";
 export default [
   p0,
   p1,
@@ -327,4 +328,5 @@ export default [
   p170,
   p171,
   p172,
+  p173,
 ];

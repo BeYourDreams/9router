@@ -1682,5 +1682,24 @@
       }
     },
     "category": "freeTier"
+  },
+  "amd": {
+    "baseUrl": "https://developer.amd.com.cn/radeon/api/v1/chat/completions",
+    "format": "openai",
+    "validateUrl": "https://developer.amd.com.cn/radeon/api/v1/models",
+    "modelsFetcher": {
+      "url": "https://developer.amd.com.cn/radeon/api/v1/models",
+      "type": "openai"
+    },
+    "retry": {
+      "429": {
+        "attempts": 2,
+        "delayMs": 6000
+      }
+    },
+    "quirks": {
+      "reasoningAliasFields": true
+    },
+    "category": "freeTier"
   }
 }
