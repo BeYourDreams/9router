@@ -67,3 +67,30 @@ describe("combo fallback — order resets daily", () => {
     expect(nextDay.mock.calls.map(([, m]) => m)).toEqual(MODELS);
   });
 });
+
+describe("combo fallback — auto-switch must not pollute the fallback pointer", () => {
+  beforeEach(() => {
+    resetComboRotation();
+    resetComboModelCooldowns();
+  });
+  afterEach(() => {
+    resetComboRotation();
+  });
+
+  it("a vision model fronted by auto-switch does not become the fallback start", async () => {
+    const MODELS2 = ["provider-a/text-model", "provider-b/vision-model"];
+    const visionBody = { messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,abc" } }] }] };
+    const textBody = { messages: [{ role: "user", content: "hi" }] };
+    const run = (body, fn) => handleComboChat({
+      body, models: MODELS2, handleSingleModel: fn, log: silentLog,
+      comboName: "vision-combo", comboStrategy: "fallback",
+    });
+    const runVision = vi.fn(async () => ok());
+    expect((await run(visionBody, runVision)).status).toBe(200);
+    expect(runVision.mock.calls.map(([, m]) => m)).toEqual([MODELS2[1]]);
+
+    const nextText = vi.fn(async () => ok());
+    expect((await run(textBody, nextText)).status).toBe(200);
+    expect(nextText.mock.calls.map(([, m]) => m)).toEqual([MODELS2[0]]);
+  });
+});
