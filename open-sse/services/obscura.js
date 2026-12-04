@@ -91,7 +91,7 @@ export async function ensureObscuraServer() {
     const bin = await obscuraBinaryPath();
     if (!bin) return null;
     const port = Number(process.env.OBSCURA_PORT) || (await findFreePort());
-    const child = spawn(bin, ["serve", "--port", String(port), "--host", "127.0.0.1"], {
+    const child = spawn(/* turbopackIgnore: true */ bin, ["serve", "--port", String(port), "--host", "127.0.0.1"], {
       stdio: ["ignore", "ignore", "pipe"],
     });
     child.stderr?.on("data", () => {}); // obscura logs verbosely — swallow

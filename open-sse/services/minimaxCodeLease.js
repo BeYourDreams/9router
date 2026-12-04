@@ -100,7 +100,7 @@ export function readCapability(dataDir) {
   const { capabilityFile } = resolveLeaseEndpoint(dataDir);
   let cap;
   try {
-    cap = fs.readFileSync(capabilityFile, "utf8").trim();
+    cap = fs.readFileSync(/* turbopackIgnore: true */ capabilityFile, "utf8").trim();
   } catch (error) {
     throw new AuthLeaseError(
       "BROKER_UNAVAILABLE",

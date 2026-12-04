@@ -36,8 +36,8 @@ function bunFromPath() {
   const dirs = String(process.env.PATH || "").split(";").filter(Boolean);
   for (const d of dirs) {
     for (const rel of [path.join("node_modules", "bun", "bin", "bun.exe"), "bun.exe"]) {
-      const candidate = path.join(d, rel);
-      if (existsSync(candidate)) return candidate;
+      const candidate = path.join(/* turbopackIgnore: true */ d, rel);
+      if (existsSync(/* turbopackIgnore: true */ candidate)) return candidate;
     }
   }
   return null;
@@ -185,7 +185,7 @@ export async function ensureOpencodeFreeBridge() {
         );
         return null;
       }
-      const child = spawn(bin, [sidecarPath()], {
+      const child = spawn(/* turbopackIgnore: true */ bin, [sidecarPath()], {
         cwd: process.cwd(),
         // ponytail: sidecar self-update would overwrite the runtime relay sync patch; freeze this spawned copy only.
         env: { ...process.env, PORT: String(PORT), HOST, AUTO_UPDATE: "0" },
