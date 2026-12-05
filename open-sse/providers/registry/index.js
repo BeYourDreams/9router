@@ -131,6 +131,7 @@ import p125 from "./tokenharbor.js";
 import p126 from "./dahl.js";
 import p127 from "./atria.js";
 import p129 from "./agnes.js";
+import p129cn from "./agnes-cn.js";
 import p130 from "./bai.js";
 import p131 from "./tinyfish.js";
 import p132 from "./v1m.js";
@@ -294,6 +295,7 @@ export default [
   p126,
   p127,
   p129,
+  p129cn,
   p130,
   p131,
   p132,
