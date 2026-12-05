@@ -431,7 +431,7 @@ export default function ProvidersPage() {
       )}
 
       {/* Web Providers — authenticated by a pasted browser/session cookie */}
-      {webCookieEntries.length > 0 && (
+      {false && webCookieEntries.length > 0 && (
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">

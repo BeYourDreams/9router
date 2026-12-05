@@ -1,8 +1,8 @@
 // Public API barrel — all DB functions
 import { getAdapter } from "./driver.js";
 import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
-import { getProviderModels, getModelsByProviderId } from "open-sse/config/providerModels.js";
-import { getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers.js";
+import { getProviderModels, getModelsByProviderId, PROVIDER_ID_TO_ALIAS } from "open-sse/config/providerModels.js";
+import { getProviderAlias, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, resolveProviderId } from "@/shared/constants/providers.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 
@@ -15,9 +15,14 @@ function modelStorageKey(providerId) {
 }
 
 function knownModelIds(key, customModels) {
+  // key may be a uiAlias (e.g. "cf"), registry alias, or provider id — resolve so
+  // export/import sees the full model list regardless of which form was stored.
+  const providerId = resolveProviderId(key);
+  const modelKey = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
+  const modelKeys = [...new Set([key, modelKey])];
   return [...new Set([
-    ...getProviderModels(key).map(m => m.id),
-    ...getModelsByProviderId(key).map(m => m.id),
+    ...modelKeys.flatMap(k => getProviderModels(k).map(m => m.id)),
+    ...getModelsByProviderId(providerId).map(m => m.id),
     ...customModels.filter(m => m.providerAlias === key && (m.kind || m.type || "llm") === "llm").map(m => m.id),
   ])].filter(Boolean);
 }

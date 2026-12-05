@@ -163,17 +163,25 @@ export default function ProviderDetailPage() {
     triggerApiKeyConnection();
   };
 
-  const providerInfo = providerNode
-    ? {
+  const providerInfo = (() => {
+    const registry = OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId] || WEB_COOKIE_PROVIDERS[providerId];
+    if (providerNode) {
+      const byPrefix = providerNode.prefix && Object.values(AI_PROVIDERS).find((p) => p.id === providerNode.prefix || p.alias === providerNode.prefix);
+      const reg = byPrefix || registry;
+      return {
         id: providerNode.id,
-        name: providerNode.name || (providerNode.type === "anthropic-compatible" ? "Anthropic Compatible" : "OpenAI Compatible"),
-        color: providerNode.type === "anthropic-compatible" ? "#D97757" : "#10A37F",
-        textIcon: providerNode.type === "anthropic-compatible" ? "AC" : "OC",
+        name: providerNode.name || reg?.name || (providerNode.type === "anthropic-compatible" ? "Anthropic Compatible" : "OpenAI Compatible"),
+        color: reg?.color || (providerNode.type === "anthropic-compatible" ? "#D97757" : "#10A37F"),
+        textIcon: reg?.textIcon || (providerNode.type === "anthropic-compatible" ? "AC" : "OC"),
         apiType: providerNode.apiType,
         baseUrl: providerNode.baseUrl,
         type: providerNode.type,
-      }
-    : (OAUTH_PROVIDERS[providerId] || APIKEY_PROVIDERS[providerId] || FREE_PROVIDERS[providerId] || FREE_TIER_PROVIDERS[providerId] || WEB_COOKIE_PROVIDERS[providerId]);
+        ...(reg?.notice ? { notice: reg.notice } : {}),
+        ...(reg?.website ? { website: reg.website } : {}),
+      };
+    }
+    return registry;
+  })();
   const authModes = providerInfo?.authModes || [];
   const isOAuth = !!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth");
   const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
