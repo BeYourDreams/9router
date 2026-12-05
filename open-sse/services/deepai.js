@@ -331,6 +331,16 @@ export function affinityOf(body) {
   return AFFINITY_PATTERN.test(raw) ? raw : "";
 }
 
+/** Per-request check-in/beacon headers for chat calls (ack is also sent on /theos). */
+export function getDeepAIRequestMeta(apiKey) {
+  const state = checkIns.get(apiKey || "");
+  const checkIn = isValidCheckIn(state?.challenge) ? state.challenge.nonce : "";
+  const ttl = state?.challenge?.seconds > 0 ? state.challenge.seconds : 600;
+  const relayed = state?.lastRelay > 0 && Date.now() - state.lastRelay < ttl * 1000;
+  const beacon = `v=${DEEPAI_APP_VERSION};up=${Math.max(0, Math.floor((Date.now() - startedAt) / 1000))};pi=${relayed ? 1 : 0}`;
+  return { checkIn, beacon };
+}
+
 const asPositiveInt = (value) => (Number.isFinite(value) && value > 0 ? Math.trunc(value) : undefined);
 
 /**

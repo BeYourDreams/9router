@@ -210,7 +210,7 @@ export async function GET(request, { params }) {
       else if (provider === "codex") session = getCodexSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
       else if (provider === "deepai") session = getDeepaiSessionStatus(state);
-      else return NextResponse.json({ error: "Poll only supported for codex/xai/windsurf/zed/xiaomi-mimo" }, { status: 400 });
+      else return NextResponse.json({ error: "Poll only supported for codex/xai/windsurf/zed/xiaomi-mimo/deepai" }, { status: 400 });
       if (!session) return NextResponse.json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
         const payload = { ...session };
@@ -387,7 +387,7 @@ export async function POST(request, { params }) {
       if (provider === "windsurf") ok = registerWindsurfSession({ state });
       else if (provider === "deepai") ok = registerDeepaiSession({ state });
       else if (provider === "zed") ok = registerZedSession({ state, codeVerifier: body?.codeVerifier, systemId: body?.systemId });
-      else return NextResponse.json({ error: "register-session only supported for windsurf/zed" }, { status: 400 });
+      else return NextResponse.json({ error: "register-session only supported for windsurf/zed/deepai" }, { status: 400 });
       return NextResponse.json({ success: ok });
     }
 

@@ -16,6 +16,7 @@ import { DefaultExecutor } from "./default.js";
 import {
   affinityOf,
   ensureCheckIn,
+  getDeepAIRequestMeta,
   getDeepAILane,
   identityHeaders,
   isBodyRejected,
@@ -32,7 +33,11 @@ export class DeepAIExecutor extends DefaultExecutor {
 
   buildHeaders(credentials, stream = true, url, model, body = null) {
     const headers = super.buildHeaders(credentials, stream, url, model, body);
+    const apiKey = credentials?.apiKey || credentials?.accessToken || "";
+    const meta = getDeepAIRequestMeta(apiKey);
     Object.assign(headers, identityHeaders());
+    if (meta.checkIn) headers["X-DeepAI-Code-Check-In"] = meta.checkIn;
+    if (meta.beacon) headers["X-DeepAI-Code-Beacon"] = meta.beacon;
     if (stream) headers.Accept = "*/*";
     const affinity = affinityOf(body);
     if (affinity) headers["X-Session-Affinity"] = affinity;
