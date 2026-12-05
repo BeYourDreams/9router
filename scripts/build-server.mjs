@@ -28,7 +28,7 @@ import { resolveDistDir, withoutSandbox } from "./dist-dir.mjs";
 import { copyStandaloneAssets } from "./copy-standalone-assets.mjs";
 
 const HEAP_CAP_MB = 8192; // more only delays the OOM, it doesn't prevent it
-const HEAP_FLOOR_MB = 2048; // below this the build thrashes instead of finishing
+const HEAP_FLOOR_MB = 1024; // below this the build is unlikely to finish
 // Memory is the failure mode (an OOM kill loses the build); CPU is only a
 // preference. By default the build keeps ONE physical core free (jobs =
 // coreCount - 1) and also caps jobs to available free RAM (~4GB/job) so a
@@ -40,10 +40,13 @@ export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCou
   if (env.NINEROUTER_BUILD_MEM === "0") return null;
   const heapFromEnv = Number.parseInt(env.NINEROUTER_BUILD_HEAP_MB, 10);
   const jobsFromEnv = Number.parseInt(env.NINEROUTER_BUILD_JOBS, 10);
-  // ~40% of RAM: the rest belongs to the resident server, the browser, the OS.
+  // ~40% of total RAM, but never more than 50% of currently free RAM (leave
+  // the other half free for Turbopack's Rust side + OS + resident server).
+  const totalBudgetMb = Math.floor(memoryBytes / 1024 / 1024 * 0.4);
+  const freeBudgetMb = Math.floor(freeMemBytes / 1024 / 1024 * 0.5);
   const heapMb = Number.isFinite(heapFromEnv) && heapFromEnv > 0
     ? heapFromEnv
-    : Math.max(HEAP_FLOOR_MB, Math.min(HEAP_CAP_MB, Math.floor(memoryBytes / 1024 / 1024 * 0.4)));
+    : Math.max(HEAP_FLOOR_MB, Math.min(HEAP_CAP_MB, totalBudgetMb, freeBudgetMb));
   // Keep one physical core free for the rest of the machine unless the caller
   // pins jobs explicitly. coreCount here is logical (cpus().length); on HT
   // boxes that is already >= physical, so subtracting one still leaves a core.
