@@ -2,6 +2,7 @@ export default {
   id: "siliconflow",
   priority: 250,
   alias: "siliconflow",
+  hasFree: true,
   display: {
     name: "SiliconFlow",
     icon: "cloud_queue",
@@ -12,7 +13,7 @@ export default {
       apiKeyUrl: "https://cloud.siliconflow.com/account/ak",
     },
   },
-  category: "apikey",
+  category: "freeTier",
   transport: {
     baseUrl: "https://api.siliconflow.com/v1/chat/completions",
     validateUrl: "https://api.siliconflow.com/v1/models",

@@ -11,7 +11,7 @@ export default {
     website: "https://agnes-ai.com",
     notice: {
       text: "OpenAI-compatible gateway from Agnes AI (China endpoint). Accepts a bearer token or an x-api-key header.",
-      apiKeyUrl: "https://platform.agnes-ai.com",
+      apiKeyUrl: "https://platform.agnes-ai.cn/settings/apiKeys",
     },
   },
   category: "freeTier",
