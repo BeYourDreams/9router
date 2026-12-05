@@ -77,6 +77,14 @@ const DEFAULT_SETTINGS = {
   pxpipeTimeoutMs: 15000,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
+  // GitHub Gist auto-sync (backup config)
+  gistSyncEnabled: false,
+  gistSyncToken: "",
+  gistSyncId: "",
+  gistSyncFilename: "9router-config.json",
+  gistSyncIntervalMinutes: 10,
+  gistSyncLastAt: "",
+  gistSyncLastError: "",
 };
 
 // Hard ceiling for the observability body cap: every stored row can carry 4
