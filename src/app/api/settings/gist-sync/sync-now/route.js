@@ -1,28 +1,17 @@
 import { NextResponse } from "next/server";
-import { verifyDashboardPassword } from "@/lib/auth/dashboardSession";
 import { syncConfigToGist } from "@/lib/gistSync";
-import { updateSettings } from "@/lib/db/repos/settingsRepo.js";
+import { updateSettings } from "@/lib/localDb";
 
-const CLI_TOKEN_HEADER = "x-9r-cli-token";
-const PASSWORD_HEADER = "x-9r-password";
-
-function isCliRequest(request) {
-  return Boolean(request.headers.get(CLI_TOKEN_HEADER));
-}
-
+// Auth: dashboardGuard gates /api/settings* (see ./route.js).
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export async function POST(request) {
+export async function POST() {
   try {
-    if (!isCliRequest(request) && !(await verifyDashboardPassword(request.headers.get(PASSWORD_HEADER)))) {
-      return NextResponse.json({ error: "Invalid password" }, { status: 401 });
-    }
-    const result = await syncConfigToGist();
-    return NextResponse.json(result);
+    return NextResponse.json(await syncConfigToGist());
   } catch (error) {
-    // record error
-    try { await updateSettings({ gistSyncLastError: String(error?.message || error).slice(0, 500) }); } catch {}
-    return NextResponse.json({ error: error?.message || "Sync failed" }, { status: 500 });
+    const message = String(error?.message || error).slice(0, 500);
+    try { await updateSettings({ gistSyncLastError: message }); } catch { /* best effort */ }
+    return NextResponse.json({ error: message || "Sync failed" }, { status: 500 });
   }
 }
