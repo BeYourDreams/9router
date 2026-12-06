@@ -37,6 +37,38 @@
 - **MiniMax Code daily check-in (每日签到)**: auto-claim the daily credit bonus for MiniMax Code connections. The scheduler (`src/shared/services/minimaxAutoSignin.js`) runs an hourly tick, claims at most once per local calendar day per connection, and only after reading the 7-day panel (`GET /minimax-cloud/api/v1/signin/status`); the claim itself (`POST /minimax-cloud/api/v1/signin/claim`) is idempotent upstream (`claim_result:2` = already claimed), so a double-run grants nothing twice. Both endpoints ride the same signed mcode account request as the usage lane and work for OAuth and desktop-lease connections alike (`open-sse/services/minimaxCodeSignin.js`). Opt in per connection with the calendar toggle on the MiniMax Code row in Provider Limits (writes `settings.minimaxAutoSignin`); a refused token logs and backs off instead of logging the account out. Covered by `tests/unit/minimax-code-signin.test.js`.
 - **Web providers**: give the browser-login (webCookie) providers working tool calling. The web UIs have no function-calling channel, so the model answers a tool request as plain text; previously that text was streamed through verbatim with `finish_reason: "stop"`, so agent clients (Claude Code, Cursor, Cline, …) printed the call instead of running it and the turn ended. A single bridge now injects the `<tool>{…}</tool>` contract into the prompt on the request side and promotes the parsed envelope into real `tool_calls` + `finish_reason: "tool_calls"` on the response side — streaming, aggregated-SSE and non-streaming JSON alike (`open-sse/utils/webToolBridge.js`, `open-sse/utils/webToolPolicy.js`, wired once in `chatCore`). Covers `chatglm-web`, `doubao-web`, `xinghuo-web`, `yiyan-web`, `yuanbao-web`, `ling-web`, `qwen-web`, `xiaomimimo-web`, `intern-web`, `muse-web`, `perplexity-web`, `uc-web` and `veoaifree-web`; `chatgpt-web`, `deepseek-web`, `gemini-web` and `grok-web` keep their dedicated tool pipelines. Assistant prose before a tool block still streams token by token — only the envelope is buffered, and a marker that never resolves is released as ordinary text.
 
+# v0.5.128 (2026-12-05)
+
+## Features
+- **RTK**: add pytest and `go test -json` filters that keep failures verbatim (whole FAILURES/ERRORS section, every line of a failed test, package and build errors) while dropping passing output; normalize ANSI/OSC, carriage-return redraws and trailing blanks upstream-style, and exempt Read/read_file/view results so a later Edit still matches the bytes on disk.
+- **Dashboard**: add Reconnect to an OAuth connection — rerun the provider login and write the new tokens onto the same row, keeping id, name, priority, settings and clearing stale errors and locks.
+- **OpenCode Go**: register `jev-1.14` as a System One model and route `/v1/systemone` through the Go lane.
+
+## Fixes
+- **Claude**: keep one device and account uuid per connection — the uuid read from the OAuth profile, cached 12 hours — so a token refresh no longer looks like a new machine, and UA, entrypoint and billing stay identical.
+- **Claude**: add the Claude Code identity line for other clients, keep native tool names unsuffixed, and close empty tool calls with `"{}"`.
+- **Claude**: drop what Anthropic 400s on — forced `tool_choice` with thinking, `top_k`, invalid `top_p` — falling back to `auto` where thinking cannot be disabled.
+- **Claude**: advertise 2.1.337 and its measured betas, keep `Accept: application/json` while streaming, and lock a unified 429 only for its real reset window.
+- **Pricing**: bill Claude at its published rates (Sonnet 5.5 cache reads, Fable 5.1, Opus 5/4.8/4.7, Mythos 5.x), bill 1-hour cache writes at 2x input, apply the long-context tier, and keep models.dev costs in the daily catalog sync.
+- **Command Code**: seed `zai-org/GLM-5.4` so `/api/models` and the Combo selector list it, and advertise the enforced 200K output cap instead of 384K on the generic fallback.
+- **NVIDIA NIM**: coerce string-typed numeric schema constraints so tools no longer return an empty completion, drop `thinking` for minimax, and add `minimax-m3.1-flash` with the OpenAI thinking format.
+- **Antigravity**: mirror native request identity (`trajectory_id`, step labels, Claude tool-result turns), bound upstream 429 re-sends and answer an identical refused body locally, preserve inline text attachments with their charset, restore persisted Gemini tool signatures, and strip Claude Code/Codex/ZCode identity lines that trigger fake 429s.
+- **Codex**: hold the Responses handshake so a startup overload can rotate accounts before the stream is committed, and probe the usage endpoint to clear locks reset outside 9Router.
+- **Kiro**: treat `auto` as vision-capable, resolve provider aliases in the capacity adapter, and catch network/parse errors in `refreshKiroToken` instead of returning an empty 500.
+- **Gemini**: walk schema nodes and property maps separately so a parameter named `required`, `items` or `properties` is no longer dropped, and keep only fields the proto defines.
+- **Stream**: exempt Ollama's native NDJSON streaming from the non-SSE guard, so `ollama.com/api/chat` streams again while HTML error pages stay blocked.
+- **TLS**: default to `X25519:P-256:P-384` so networks that reset the PQ-hybrid ClientHello still connect; `NINEROUTER_TLS_ECDH_CURVE` still wins.
+- **Azure**: add opt-in deployment pools — publish every active deployment in `/v1/models` and route a request to the connection that serves it.
+- **CodeBuddy**: emit exactly one `[DONE]` and normalize finish reasons without inventing success after an upstream error.
+- **MiniMax**: configure the response-header timeout for both Code regions and surface a connect timeout as a timeout, not a client abort.
+- **Models**: publish context and output limits for custom catalog gateways, recognize hyphenated GLM ids, and bump the catalog schema so the next sync repopulates them.
+- **Quota**: classify unreported Ollama Cloud limits as unknown, exclude them from bulk enable/disable, and keep undated accounts in order when sorting by reset time.
+- **Search**: let the deployment-configured SearXNG endpoint (loopback or private network) pass the SSRF guard while client-supplied URLs and redirects stay re-validated.
+- **Web Fetch**: move Firecrawl scraping to v2 and reject the unsupported plain-text format locally.
+- **Zed**: require the PKCS#1 v1.5 fallback to yield 16+ printable ASCII characters, so random bytes are no longer accepted as an access token.
+- **CLI**: default Claude Code Sonnet to `claude-sonnet-5-5` ahead of the 4.5 retirement.
+- **Dashboard**: persist the chosen language in the browser and fall back to the cookie, then English.
+- **Build**: re-export `getCodexUsage` so the CLI build resolves the import used by Codex quota recovery.
 
 # v0.5.123 (2026-11-22)
 
