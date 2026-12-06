@@ -34,6 +34,11 @@ export default function ProfilePage() {
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
   const pendingImportRef = useRef(null);
+  const [gist, setGist] = useState({ enabled: false, token: "", tokenSet: false, filename: "", intervalMinutes: 10, gistId: "" });
+  const [gistStatus, setGistStatus] = useState({ type: "", message: "" });
+  const [gistLoading, setGistLoading] = useState(false);
+  const [gistRestoreOpen, setGistRestoreOpen] = useState(false);
+
   const [oidcForm, setOidcForm] = useState({
     authMode: "password",
     oidcIssuerUrl: "",
@@ -130,7 +135,28 @@ export default function ProfilePage() {
       });
   }, []);
 
-  const updateOutboundProxy = async (e) => {
+    const loadGist = async () => {
+    try {
+      const res = await fetch("/api/settings/gist-sync");
+      if (!res.ok) return;
+      const d = await res.json();
+      setGist({
+        enabled: d.gistSyncEnabled === true,
+        token: "",
+        tokenSet: d.gistSyncTokenSet === true,
+        filename: d.gistSyncFilename || "",
+        intervalMinutes: d.gistSyncIntervalMinutes || 10,
+        gistId: d.gistSyncId || "",
+      });
+      if (d.gistSyncLastError) setGistStatus({ type: "error", message: d.gistSyncLastError });
+      else if (d.gistSyncLastAt) setGistStatus({ type: "success", message: "Last sync " + new Date(d.gistSyncLastAt).toLocaleString() });
+    } catch (err) {
+      console.error("Failed to load gist settings:", err);
+    }
+  };
+
+  useEffect(() => { loadGist(); }, []);
+const updateOutboundProxy = async (e) => {
     e.preventDefault();
     if (settings.outboundProxyEnabled !== true) return;
     setProxyLoading(true);
@@ -793,7 +819,67 @@ export default function ProfilePage() {
     else if (mode === "import") await runImportDatabase(password);
   };
 
-  const observabilityEnabled = settings.enableObservability === true;
+    const saveGist = async () => {
+    setGistLoading(true);
+    setGistStatus({ type: "", message: "" });
+    try {
+      const body = {
+        gistSyncEnabled: gist.enabled,
+        gistSyncFilename: gist.filename,
+        gistSyncIntervalMinutes: Number(gist.intervalMinutes) || 10,
+        gistSyncId: gist.gistId,
+      };
+      if (gist.token.trim()) body.gistSyncToken = gist.token.trim();
+      const res = await fetch("/api/settings/gist-sync", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to save gist settings");
+      setGist((prev) => ({ ...prev, token: "" }));
+      await loadGist();
+      setGistStatus({ type: "success", message: "Saved" });
+    } catch (err) {
+      setGistStatus({ type: "error", message: err.message || "Failed to save gist settings" });
+    } finally {
+      setGistLoading(false);
+    }
+  };
+
+  const runGistSync = async () => {
+    setGistLoading(true);
+    setGistStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings/gist-sync/sync-now", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to sync to gist");
+      if (data.gistId) setGist((prev) => ({ ...prev, gistId: data.gistId, tokenSet: true }));
+      setGistStatus({ type: "success", message: data.htmlUrl ? "Synced: " + data.htmlUrl : "Synced" });
+    } catch (err) {
+      setGistStatus({ type: "error", message: err.message || "Failed to sync to gist" });
+    } finally {
+      setGistLoading(false);
+    }
+  };
+
+  const runGistRestore = async () => {
+    setGistRestoreOpen(false);
+    setGistLoading(true);
+    setGistStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings/gist-sync/restore", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to restore from gist");
+      await reloadSettings();
+      setGistStatus({ type: "success", message: "Restored from gist (" + data.file + ")" });
+    } catch (err) {
+      setGistStatus({ type: "error", message: err.message || "Failed to restore from gist" });
+    } finally {
+      setGistLoading(false);
+    }
+  };
+const observabilityEnabled = settings.enableObservability === true;
 
   const handleShutdown = async () => {
     setIsShuttingDown(true);
@@ -895,7 +981,63 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        {/* Language */}
+                {/* GitHub Gist backup */}
+        <Card>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="size-10 rounded-lg bg-purple-500/10 text-purple-500 flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-[20px]">cloud_sync</span>
+            </div>
+            <div>
+              <h3 className="text-base sm:text-lg font-semibold">Gist Backup</h3>
+              <p className="text-xs sm:text-sm text-text-muted">Push the config database to a secret GitHub gist</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-4">
+            <div className="flex items-start sm:items-center justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Auto sync</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Uploads the whole database (API keys and OAuth tokens included). Use a token scoped to gists only.
+                </p>
+              </div>
+              <Toggle checked={gist.enabled} onChange={() => setGist((p) => ({ ...p, enabled: !p.enabled }))} disabled={gistLoading} />
+            </div>
+            <div className="flex flex-col gap-2 pt-4 border-t border-border/50">
+              <label className="text-xs sm:text-sm font-medium">GitHub token</label>
+              <Input
+                type="password"
+                placeholder={gist.tokenSet ? "Saved - leave empty to keep" : "github_pat_... or classic token"}
+                value={gist.token}
+                onChange={(e) => setGist((p) => ({ ...p, token: e.target.value }))}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">File name</label>
+                <Input value={gist.filename} onChange={(e) => setGist((p) => ({ ...p, filename: e.target.value }))} placeholder="9router-config.json" />
+              </div>
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">Interval (min)</label>
+                <Input type="number" min="1" value={gist.intervalMinutes} onChange={(e) => setGist((p) => ({ ...p, intervalMinutes: e.target.value }))} />
+              </div>
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">Gist id</label>
+                <Input value={gist.gistId} onChange={(e) => setGist((p) => ({ ...p, gistId: e.target.value }))} placeholder="empty = create on first sync" />
+              </div>
+            </div>
+            {gistStatus.message && (
+              <p className={"text-xs sm:text-sm " + (gistStatus.type === "error" ? "text-red-500" : "text-green-600 dark:text-green-400")}>
+                {gistStatus.message}
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button variant="primary" icon="save" onClick={saveGist} loading={gistLoading} className="w-full sm:w-auto">Save</Button>
+              <Button variant="secondary" icon="sync" onClick={runGistSync} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Sync now</Button>
+              <Button variant="outline" icon="upload" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Restore from gist</Button>
+            </div>
+          </div>
+        </Card>
+{/* Language */}
         <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className="size-10 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center shrink-0">
@@ -1780,6 +1922,16 @@ export default function ProfilePage() {
         loading={isShuttingDown}
       />
 
+      <ConfirmModal
+        isOpen={gistRestoreOpen}
+        onClose={() => setGistRestoreOpen(false)}
+        onConfirm={runGistRestore}
+        title="Restore from gist"
+        message="This replaces the local database with the gist copy. Anything added since the last sync will be lost."
+        confirmText="Restore"
+        cancelText="Cancel"
+        variant="danger"
+      />
       <Modal
         isOpen={dbAuth.open}
         onClose={() => setDbAuth({ open: false, mode: "", password: "" })}

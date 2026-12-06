@@ -10,6 +10,12 @@ export async function register() {
 
     const { startModelCatalogSync } = await import("@/lib/modelCatalog/sync.js");
     startModelCatalogSync();
+
+    // Boot-time schedulers must not depend on the first RSC render (a static page
+    // never runs the layout), so gist sync starts here too; initializeApp keeps it
+    // idempotent via the module-level timer guard.
+    const { startGistSyncScheduler } = await import("@/lib/gistSync.js");
+    startGistSyncScheduler();
     try { await import("open-sse/services/opencodeFreeBridge.js"); } catch (e) { console.warn("[opencode-free-v2] sidecar boot failed:", e?.message || e); }
   }
 }
