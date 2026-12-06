@@ -19,6 +19,25 @@ exports[`GOLDEN buildHeaders (default executor providers) > agnes → headers (a
 }
 `;
 
+exports[`GOLDEN buildHeaders (default executor providers) > agnes-cn → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
 exports[`GOLDEN buildHeaders (default executor providers) > alicode → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
@@ -77,6 +96,25 @@ exports[`GOLDEN buildHeaders (default executor providers) > alims-intl → heade
 `;
 
 exports[`GOLDEN buildHeaders (default executor providers) > alitp-intl → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
+exports[`GOLDEN buildHeaders (default executor providers) > amd → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
     "Accept": "text/event-stream",
@@ -454,10 +492,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > cline → headers (a
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -467,10 +505,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > cline → headers (a
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -481,10 +519,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > cline → headers (a
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -500,10 +538,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > clinepass → header
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -513,10 +551,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > clinepass → header
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -527,10 +565,10 @@ exports[`GOLDEN buildHeaders (default executor providers) > clinepass → header
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "HTTP-Referer": "https://cline.bot",
-    "User-Agent": "9Router/0.5.116",
+    "User-Agent": "9Router/<APPVER>",
     "X-CLIENT-TYPE": "9router",
-    "X-CLIENT-VERSION": "0.5.116",
-    "X-CORE-VERSION": "0.5.116",
+    "X-CLIENT-VERSION": "<APPVER>",
+    "X-CORE-VERSION": "<APPVER>",
     "X-IS-MULTIROOT": "false",
     "X-PLATFORM": "win32",
     "X-PLATFORM-VERSION": "v24.16.0",
@@ -565,13 +603,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-cn → hea
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "CLI/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "9ab32743-31c2-40cb-af1d-7536220ffbd0",
-    "X-Conversation-Message-ID": "f04be817-b6f3-4536-883f-8b367c65fadc",
-    "X-Conversation-Request-ID": "f04be817-b6f3-4536-883f-8b367c65fadc",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "CLI",
     "X-IDE-Type": "CLI",
     "X-Product": "SaaS",
-    "X-Request-ID": "f04be817-b6f3-4536-883f-8b367c65fadc",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -579,13 +617,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-cn → hea
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "CLI/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "9ab32743-31c2-40cb-af1d-7536220ffbd0",
-    "X-Conversation-Message-ID": "8d00e4a3-3ca0-4bbd-a30c-7bf02b93036d",
-    "X-Conversation-Request-ID": "8d00e4a3-3ca0-4bbd-a30c-7bf02b93036d",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "CLI",
     "X-IDE-Type": "CLI",
     "X-Product": "SaaS",
-    "X-Request-ID": "8d00e4a3-3ca0-4bbd-a30c-7bf02b93036d",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -594,13 +632,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-cn → hea
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "CLI/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "dcb7ac42-327c-4091-bb1f-d3d22d33c99f",
-    "X-Conversation-Message-ID": "29573ec2-a00d-4ac8-a6be-8e70a64e5f0a",
-    "X-Conversation-Request-ID": "29573ec2-a00d-4ac8-a6be-8e70a64e5f0a",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "CLI",
     "X-IDE-Type": "CLI",
     "X-Product": "SaaS",
-    "X-Request-ID": "29573ec2-a00d-4ac8-a6be-8e70a64e5f0a",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -614,13 +652,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-intl → h
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "IDE/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "b7b2a754-a93a-499f-96fe-afe06203be4b",
-    "X-Conversation-Message-ID": "b0ce5306-58a4-4627-875c-1d6e7bd232b5",
-    "X-Conversation-Request-ID": "b0ce5306-58a4-4627-875c-1d6e7bd232b5",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "IDE",
     "X-IDE-Type": "IDE",
     "X-Product": "SaaS",
-    "X-Request-ID": "b0ce5306-58a4-4627-875c-1d6e7bd232b5",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -628,13 +666,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-intl → h
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "IDE/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "b7b2a754-a93a-499f-96fe-afe06203be4b",
-    "X-Conversation-Message-ID": "62263418-74cc-4944-8a73-a41d45f1cad7",
-    "X-Conversation-Request-ID": "62263418-74cc-4944-8a73-a41d45f1cad7",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "IDE",
     "X-IDE-Type": "IDE",
     "X-Product": "SaaS",
-    "X-Request-ID": "62263418-74cc-4944-8a73-a41d45f1cad7",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -643,13 +681,13 @@ exports[`GOLDEN buildHeaders (default executor providers) > codebuddy-intl → h
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "IDE/2.108.1 CodeBuddy/2.108.1",
-    "X-Conversation-ID": "3e8c4044-13b2-448c-9125-57b437162d21",
-    "X-Conversation-Message-ID": "94cd6209-3feb-43c0-9217-ed4a1f80908e",
-    "X-Conversation-Request-ID": "94cd6209-3feb-43c0-9217-ed4a1f80908e",
+    "X-Conversation-ID": "<VOLATILE>",
+    "X-Conversation-Message-ID": "<VOLATILE>",
+    "X-Conversation-Request-ID": "<VOLATILE>",
     "X-IDE-Name": "IDE",
     "X-IDE-Type": "IDE",
     "X-Product": "SaaS",
-    "X-Request-ID": "94cd6209-3feb-43c0-9217-ed4a1f80908e",
+    "X-Request-ID": "<VOLATILE>",
     "x-codebuddy-request": "1",
     "x-requested-with": "XMLHttpRequest",
   },
@@ -694,7 +732,55 @@ exports[`GOLDEN buildHeaders (default executor providers) > dahl → headers (ap
 }
 `;
 
+exports[`GOLDEN buildHeaders (default executor providers) > deepai → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "*/*",
+    "Accept-Language": "*",
+    "Api-Key": "<CRED>",
+    "Content-Type": "application/json",
+    "Sec-Fetch-Mode": "cors",
+    "User-Agent": "node",
+  },
+  "nonStream": {
+    "Accept": "*/*",
+    "Accept-Language": "*",
+    "Api-Key": "<CRED>",
+    "Content-Type": "application/json",
+    "Sec-Fetch-Mode": "cors",
+    "User-Agent": "node",
+  },
+  "oauth": {
+    "Accept": "*/*",
+    "Accept-Language": "*",
+    "Api-Key": "<CRED>",
+    "Content-Type": "application/json",
+    "Sec-Fetch-Mode": "cors",
+    "User-Agent": "node",
+  },
+}
+`;
+
 exports[`GOLDEN buildHeaders (default executor providers) > deepgram → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
+exports[`GOLDEN buildHeaders (default executor providers) > deeprelay → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
     "Accept": "text/event-stream",
@@ -1065,7 +1151,7 @@ exports[`GOLDEN buildHeaders (default executor providers) > kimi → headers (ap
     "X-Msh-Device-Model": "Windows x64",
     "X-Msh-Device-Name": "<VOLATILE>",
     "X-Msh-Platform": "9router",
-    "X-Msh-Version": "0.5.116",
+    "X-Msh-Version": "<APPVER>",
     "x-api-key": "<CRED>",
   },
   "nonStream": {
@@ -1076,7 +1162,7 @@ exports[`GOLDEN buildHeaders (default executor providers) > kimi → headers (ap
     "X-Msh-Device-Model": "Windows x64",
     "X-Msh-Device-Name": "<VOLATILE>",
     "X-Msh-Platform": "9router",
-    "X-Msh-Version": "0.5.116",
+    "X-Msh-Version": "<APPVER>",
     "x-api-key": "<CRED>",
   },
   "oauth": {
@@ -1088,7 +1174,7 @@ exports[`GOLDEN buildHeaders (default executor providers) > kimi → headers (ap
     "X-Msh-Device-Model": "Windows x64",
     "X-Msh-Device-Name": "<VOLATILE>",
     "X-Msh-Platform": "9router",
-    "X-Msh-Version": "0.5.116",
+    "X-Msh-Version": "<APPVER>",
     "x-api-key": "<CRED>",
   },
 }
@@ -1523,6 +1609,25 @@ exports[`GOLDEN buildHeaders (default executor providers) > opencode-zen → hea
 }
 `;
 
+exports[`GOLDEN buildHeaders (default executor providers) > opendesign-go → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
 exports[`GOLDEN buildHeaders (default executor providers) > openrouter → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
@@ -1625,6 +1730,25 @@ exports[`GOLDEN buildHeaders (default executor providers) > qoder-cn → headers
 `;
 
 exports[`GOLDEN buildHeaders (default executor providers) > qwen-web → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
+
+exports[`GOLDEN buildHeaders (default executor providers) > qwencloud → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
     "Accept": "text/event-stream",
@@ -2052,6 +2176,13 @@ exports[`GOLDEN buildUrl (default executor providers) > agnes → url (stream + 
 }
 `;
 
+exports[`GOLDEN buildUrl (default executor providers) > agnes-cn → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://api.agnes-ai.cn/v1/chat/completions",
+  "stream": "https://api.agnes-ai.cn/v1/chat/completions",
+}
+`;
+
 exports[`GOLDEN buildUrl (default executor providers) > alicode → url (stream + non-stream) 1`] = `
 {
   "nonStream": "https://coding.dashscope.aliyuncs.com/v1/chat/completions",
@@ -2077,6 +2208,13 @@ exports[`GOLDEN buildUrl (default executor providers) > alitp-intl → url (stre
 {
   "nonStream": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
   "stream": "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+}
+`;
+
+exports[`GOLDEN buildUrl (default executor providers) > amd → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://developer.amd.com.cn/radeon/api/v1/chat/completions",
+  "stream": "https://developer.amd.com.cn/radeon/api/v1/chat/completions",
 }
 `;
 
@@ -2248,10 +2386,24 @@ exports[`GOLDEN buildUrl (default executor providers) > dahl → url (stream + n
 }
 `;
 
+exports[`GOLDEN buildUrl (default executor providers) > deepai → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://api.deepai.org/deepai_code/chat/completions",
+  "stream": "https://api.deepai.org/deepai_code/chat/completions",
+}
+`;
+
 exports[`GOLDEN buildUrl (default executor providers) > deepgram → url (stream + non-stream) 1`] = `
 {
   "nonStream": "https://api.deepgram.com/v1/listen",
   "stream": "https://api.deepgram.com/v1/listen",
+}
+`;
+
+exports[`GOLDEN buildUrl (default executor providers) > deeprelay → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://api.deeprelay.ai/v1/chat/completions",
+  "stream": "https://api.deeprelay.ai/v1/chat/completions",
 }
 `;
 
@@ -2521,6 +2673,13 @@ exports[`GOLDEN buildUrl (default executor providers) > opencode-zen → url (st
 }
 `;
 
+exports[`GOLDEN buildUrl (default executor providers) > opendesign-go → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://amr-link.open-design.ai/v1/chat/completions",
+  "stream": "https://amr-link.open-design.ai/v1/chat/completions",
+}
+`;
+
 exports[`GOLDEN buildUrl (default executor providers) > openrouter → url (stream + non-stream) 1`] = `
 {
   "nonStream": "https://openrouter.ai/api/v1/chat/completions",
@@ -2560,6 +2719,13 @@ exports[`GOLDEN buildUrl (default executor providers) > qwen-web → url (stream
 {
   "nonStream": "https://www.qianwen.com",
   "stream": "https://www.qianwen.com",
+}
+`;
+
+exports[`GOLDEN buildUrl (default executor providers) > qwencloud → url (stream + non-stream) 1`] = `
+{
+  "nonStream": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions",
+  "stream": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/chat/completions",
 }
 `;
 
