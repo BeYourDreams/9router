@@ -1,6 +1,7 @@
 // P0 GOLDEN: lock buildUrl + buildHeaders for every provider on the OLD code.
 // Generate the snapshot once (baseline) → after the refactor, re-running must match exactly.
 // Mocking proxyFetch + uuid-heavy executors is NOT needed here because only buildUrl/buildHeaders (pure) are called.
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { PROVIDERS } from "../../open-sse/config/providers.js";
 import { DefaultExecutor } from "../../open-sse/executors/default.js";
@@ -24,7 +25,22 @@ const SPECIALIZED = new Set([
 ]);
 
 // Per-process / per-request values: kimi's random device name, minimax's session UUID.
-const VOLATILE_HEADERS = new Set(["x-msh-device-name", "x-mavis-session-id"]);
+const VOLATILE_HEADERS = new Set([
+  "x-msh-device-name",
+  "x-mavis-session-id",
+  // open-sse/shared/conversationId.js mints a uuid when the request carries no session
+  // anchor, so these are per-call by design: the golden locks header shape, not ids.
+  "x-conversation-id",
+  "x-conversation-message-id",
+  "x-conversation-request-id",
+  "x-request-id",
+]);
+
+// The fork stamps its own version into User-Agent / X-*-VERSION, and that number moves on
+// every release. Redact exactly this version (not any x.y.z, so a provider CLI fingerprint
+// that drifts still breaks the golden).
+const APP_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
+const APP_VERSION_RE = new RegExp(APP_VERSION.split(".").join("\\."), "g");
 
 // Sanitize headers: strip tokens + dynamic time fields (kimi X-Msh-Device-Id) so snapshots stay stable.
 function sanitize(headers) {
@@ -35,6 +51,7 @@ function sanitize(headers) {
       ? v.replace(/Bearer .+/, "Bearer <TOK>")
           .replace(/sk-test-APIKEY|tok-test-ACCESS/g, "<CRED>")
           .replace(/kimi-\d{10,}/g, "kimi-<TS>")
+          .replace(APP_VERSION_RE, "<APPVER>")
       : v;
   }
   return out;
