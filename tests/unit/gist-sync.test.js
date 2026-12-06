@@ -77,9 +77,53 @@ describe("syncConfigToGist", () => {
   it("patches the known gist instead of creating a second one", async () => {
     h.fetch.mockResolvedValue(okJson({ id: "gist-9" }));
     await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
-    const [url, init] = h.fetch.mock.calls[0];
+    expect(h.fetch.mock.calls[0][0]).toBe("https://api.github.com/gists/gist-9");
+    const [url, init] = h.fetch.mock.calls[1];
     expect(url).toBe("https://api.github.com/gists/gist-9");
     expect(init.method).toBe("PATCH");
+  });
+
+  // The gist keeps every revision: an unchanged config must not create one.
+  it("skips the write when the remote copy already matches", async () => {
+    const remote = JSON.stringify({ settings: { gistSyncToken: "", cloudEnabled: true } }, null, 2);
+    h.exportDb.mockResolvedValue({ settings: { gistSyncToken: "tok-1", gistSyncLastAt: "2020-01-01T00:00:00.000Z", gistSyncLastError: "boom", cloudEnabled: true } });
+    h.fetch.mockResolvedValue(okJson({ id: "gist-9", html_url: "https://g/9", files: { "9router-config.json": { content: remote } } }));
+
+    const out = await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(out).toEqual({ ok: true, skipped: true, gistId: "gist-9", htmlUrl: "https://g/9" });
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    expect(h.updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ gistSyncLastError: "", gistSyncLastAt: expect.any(String) }),
+    );
+  });
+
+  it("pushes when the remote copy differs, and never trusts a truncated read", async () => {
+    h.fetch.mockResolvedValue(okJson({ id: "gist-9", files: { "9router-config.json": { content: "{\"settings\":{}}" } } }));
+    await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(h.fetch.mock.calls[1][1].method).toBe("PATCH");
+
+    h.fetch.mockReset();
+    h.fetch.mockResolvedValue(okJson({ id: "gist-9", files: { "9router-config.json": { truncated: true, content: "" } } }));
+    await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(h.fetch.mock.calls[1][1].method).toBe("PATCH");
+  });
+
+  it("still writes when the remote read fails, so a backup is never lost", async () => {
+    h.fetch
+      .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}), text: async () => "secondary rate limit" })
+      .mockResolvedValueOnce(okJson({ id: "gist-9" }));
+    const out = await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(out).toEqual({ ok: true, gistId: "gist-9", htmlUrl: "" });
+    expect(h.fetch.mock.calls[1][1].method).toBe("PATCH");
+  });
+
+  it("leaves the per-machine sync bookkeeping out of the payload", () => {
+    const s = mod.__test__.sanitizeForGist({
+      settings: { gistSyncToken: "t", gistSyncLastAt: "2020-01-01T00:00:00.000Z", gistSyncLastError: "x", gistSyncId: "g1" },
+      combos: [1],
+    });
+    expect(s.settings).toEqual({ gistSyncToken: "", gistSyncId: "g1" });
+    expect(s.combos).toEqual([1]);
   });
 
   it("requires a token", async () => {

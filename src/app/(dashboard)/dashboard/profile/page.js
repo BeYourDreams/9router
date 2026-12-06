@@ -849,7 +849,7 @@ const updateOutboundProxy = async (e) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to sync to gist");
       if (data.gistId) setGist((prev) => ({ ...prev, gistId: data.gistId, tokenSet: true }));
-      setGistStatus({ type: "success", message: data.htmlUrl ? "Synced: " + data.htmlUrl : "Synced" });
+      setGistStatus({ type: "success", message: data.skipped ? "Already up to date (no changes to upload)" : data.htmlUrl ? "Synced: " + data.htmlUrl : "Synced" });
     } catch (err) {
       setGistStatus({ type: "error", message: err.message || "Failed to sync to gist" });
     } finally {

@@ -30,8 +30,14 @@ export function shouldSyncNow(settings, now = Date.now()) {
 // The uploaded copy must never carry the token that writes it, otherwise a
 // leaked gist is a self-renewing credential. Ceiling: apiKeys / OAuth tokens
 // still ship, same as the local backup file.
+// gistSyncLastAt / gistSyncLastError are stripped too: they are bookkeeping this
+// module rewrites after every attempt, so leaving them in would make every
+// payload differ from the one already on the gist and disable the skip below.
 function sanitizeForGist(payload) {
-  return { ...payload, settings: { ...(payload.settings || {}), gistSyncToken: "" } };
+  const settings = { ...(payload.settings || {}), gistSyncToken: "" };
+  delete settings.gistSyncLastAt;
+  delete settings.gistSyncLastError;
+  return { ...payload, settings };
 }
 
 function gistHeaders(token) {
@@ -41,6 +47,18 @@ function gistHeaders(token) {
     "X-GitHub-Api-Version": "2022-11-28",
     "User-Agent": "9Router-GistSync",
   };
+}
+
+async function getGist(token, gistId) {
+  const res = await fetch(GIST_API + "/" + gistId, {
+    headers: gistHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error("GitHub Gist API " + res.status + ": " + text.slice(0, 300));
+  }
+  return res.json();
 }
 
 export async function syncConfigToGist(opts = {}) {
@@ -53,7 +71,22 @@ export async function syncConfigToGist(opts = {}) {
   const payload = await exportDb();
   const contentStr = JSON.stringify(sanitizeForGist(payload), null, 2);
 
-  let gistId = (settings.gistSyncId || "").trim();
+  const gistId = (settings.gistSyncId || "").trim();
+
+  // Gists keep every revision, so an unchanged config must not be pushed. Read
+  // the copy that is out there first; a failed or unexpected read just falls
+  // through to the write, so this can never lose a backup.
+  if (gistId) {
+    const remote = await getGist(token, gistId).catch(() => null);
+    const file = remote?.files?.[filename];
+    // `truncated` means the API did not echo the whole file, so equality proves nothing.
+    if (file && !file.truncated && file.content === contentStr) {
+      // Still stamp lastAt: without it the scheduler would re-check every 60s tick.
+      await updateSettings({ gistSyncLastAt: new Date().toISOString(), gistSyncLastError: "" });
+      return { ok: true, skipped: true, gistId, htmlUrl: remote.html_url || "" };
+    }
+  }
+
   const res = gistId
     ? await fetch(GIST_API + "/" + gistId, {
         method: "PATCH",
@@ -94,12 +127,7 @@ export async function restoreConfigFromGist(opts = {}) {
     throw new Error("GitHub token and gist id are required to restore");
   }
 
-  const res = await fetch(GIST_API + "/" + gistId, { headers: gistHeaders(token), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error("GitHub Gist API " + res.status + ": " + text.slice(0, 300));
-  }
-  const data = await res.json();
+  const data = await getGist(token, gistId);
   const files = data.files || {};
   const preferred = settings.gistSyncFilename || "9router-config.json";
   const name = files[preferred] ? preferred : Object.keys(files)[0];
@@ -144,7 +172,7 @@ async function gistTick() {
   if (!shouldSyncNow(settings)) return;
   inFlight = syncConfigToGist({ settings })
     .then((r) => {
-      console.log("[GistSync] synced gist " + r.gistId);
+      console.log("[GistSync] " + (r.skipped ? "unchanged, skipped gist " : "synced gist ") + r.gistId);
     })
     .catch(async (error) => {
       const message = String(error?.message || error).slice(0, 500);
