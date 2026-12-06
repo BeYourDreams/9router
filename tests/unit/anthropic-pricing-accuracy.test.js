@@ -106,7 +106,7 @@ describe("prices synced from models.dev", () => {
     invalidateCatalog();
   });
 
-  afterAll(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  afterAll(() => { try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }); } catch { /* Windows: the sqlite handle can outlive the test, leave the temp dir */ } });
 
   it("maps models.dev cost, including a context tier, to the pricing shape", () => {
     expect(toPricing(upstream.anthropic.models["claude-haiku-5-5"].cost)).toEqual({

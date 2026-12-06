@@ -48,7 +48,7 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
-  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+  if (tempDir) { try { fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }); } catch { /* Windows: the sqlite handle can outlive the test, leave the temp dir */ } }
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;
 });

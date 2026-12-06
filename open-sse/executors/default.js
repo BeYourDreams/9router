@@ -115,7 +115,7 @@ export class DefaultExecutor extends BaseExecutor {
   // Gemini 4 long decode: a gemini-format request asking for more than one hop's output
   // re-sends the same body with the top-level continuationToken until the model finishes.
   async execute(args) {
-    if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
+    if (needsClaudeIdentity(this.provider, this.config?.format, args.credentials)) {
       await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
     }
     const result = await super.execute(args);
