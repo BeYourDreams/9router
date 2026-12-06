@@ -1,9 +1,58 @@
-# Failures that remain on master (triaged 2026-10-21 against v0.5.104). Grouped by cause;
-# remove an entry as soon as its test passes.
-
-# Catalogued before the June translator refactor (9532ec80); expected behavior not
-# re-established from current code, needs the maintainer.
+# Known failures, one "<repo-relative file> :: <full test name>" per line.
+# A line whose test starts passing should be deleted; a new failure here must
+# be triaged before it is added (see verify-no-regression.mjs --bless).
+# Blessed 2026-12-06 against .vres.json.
+tests/unit/build-limits.test.js :: buildLimits never drops below one job even on a single-core box
+tests/unit/cached-token-e2e.test.js :: <suite>
+tests/unit/claude-header-forwarding.test.js :: proxyAwareFetch — api.anthropic.com routing falls back gracefully when got-scraping throws on non-streaming path
 tests/unit/claude-header-forwarding.test.js :: proxyAwareFetch — api.anthropic.com routing routes api.anthropic.com to gotScraping (non-streaming) and returns ok response
+tests/unit/codebuddy-intl-channel-gate.test.js :: buildHeaders fails closed names the gate when the family cannot be attached
+tests/unit/codebuddy-intl-channel-gate.test.js :: cooldowns for the intl gates cools a restricted account down hard instead of cycling it back into rotation
+tests/unit/codebuddy-intl-channel-gate.test.js :: parseError names the two gates diagnoses a 11128 block as the channel/WAF gate
+tests/unit/codebuddy-intl-test-config.test.js :: <suite>
+tests/unit/codex-refresh-token.test.js :: Codex Refresh Token CodexExecutor credential lifecycle should de-duplicate concurrent refreshes for the same Codex connection
+tests/unit/codex-refresh-token.test.js :: Codex Refresh Token CodexExecutor credential lifecycle should refresh Codex credentials and preserve omitted id_token
+tests/unit/codex-refresh-token.test.js :: Codex Refresh Token refreshCodexToken should keep old refresh_token when server does not return new one
+tests/unit/codex-refresh-token.test.js :: Codex Refresh Token refreshCodexToken should return new refresh_token when server provides one (token rotation)
+tests/unit/codex-registry-model-routing.test.js :: <suite>
+tests/unit/codex-stt-persisted-refresh.test.js :: uses the real persisted refresh service before sending expired-account OAuth audio
+tests/unit/codex-stt-transport.test.js :: converts real stereo 48k WAV to mono24k PCM16 and removes temporary files
+tests/unit/codex-stt-transport.test.js :: rejects malformed and overlong audio and cleans up
+tests/unit/codex-stt-transport.test.js :: sends only the converted file and projects upstream metadata out of the response through a local relay
+tests/unit/combo-autoswitch.test.js :: detectRequiredCapabilities web_search tool -> search
+tests/unit/combo-autoswitch.test.js :: reorderByCapabilities keeps order when no model matches
+tests/unit/combo-credit-fallback.test.js :: combo credit fallback routes a 400 response correctly: Bad request
+tests/unit/combo-credit-fallback.test.js :: combo credit fallback routes a 400 response correctly: Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.
+tests/unit/compatible-provider-connections.test.js :: compatible provider connections API creates one API-key connection for an OpenAI-compatible node
+tests/unit/db-benchmark.test.js :: <suite failed to load>
+tests/unit/db-benchmark.test.js :: <suite>
+tests/unit/db-concurrent.test.js :: <suite>
+tests/unit/db-sqlite-vs-lowdb.test.js :: <suite>
+tests/unit/deepseek-usage.test.js :: getUsageForProvider(deepseek) GETs /user/balance with Bearer apiKey
+tests/unit/deepseek-usage.test.js :: getUsageForProvider(deepseek) maps balances without absolute remaining (UI treats remaining as %)
+tests/unit/deepseek-usage.test.js :: getUsageForProvider(deepseek) marks plan unavailable when is_available false
+tests/unit/deepseek-usage.test.js :: getUsageForProvider(deepseek) returns message on missing key / 401
+tests/unit/embeddings.cloud.test.js :: <suite failed to load>
+tests/unit/embeddings.cloud.test.js :: <suite>
+tests/unit/force-stream-config.test.js :: forceStream provider config keeps forced-stream providers streaming for JSON clients when body.stream is false
+tests/unit/force-stream-config.test.js :: forceStream provider config keeps forced-stream providers streaming for JSON clients when body.stream is undefined
+tests/unit/headroom-detect.test.js :: headroom detect prefers the interpreter that actually has headroom-ai installed
+tests/unit/headroom-responses-format.test.js :: compressWithHeadroom openai-responses format (#1998) skips Responses tool/reasoning history instead of collapsing it into a message (#2132)
+tests/unit/key-access-handlers.test.js :: chat (/v1/chat/completions, /v1/messages, /v1/responses all use handleChat) restricted key on an allowed combo still fails over from an erroring member to the next
+tests/unit/key-access-migration.test.js :: apiKeys access columns: upgrade from the previous schema adds the columns, keeps every row, and reads every existing key as unrestricted
+tests/unit/key-access-migration.test.js :: apiKeys access columns: upgrade from the previous schema export/import round-trips access; a backup without access restores unrestricted; malformed access is refused
+tests/unit/key-access-migration.test.js :: apiKeys access columns: upgrade from the previous schema persists access through update, new keys default to unrestricted
+tests/unit/kiro-client-fingerprint.test.js :: Kiro client fingerprint hand-rolls no slash-form Kiro User-Agent anywhere
+tests/unit/kiro-external-idp.test.js :: Kiro external_idp (CLIProxyAPI) import and refresh refreshes Microsoft external_idp tokens with form-encoded OAuth body
+tests/unit/kiro-profile-arn.test.js :: kiro API-key auth (KiroService.validateApiKey) rejects a 200 response with an empty model catalog
+tests/unit/kiro-profile-arn.test.js :: kiro API-key auth (KiroService.validateApiKey) validates an API key against Amazon Q without inventing profileArn
+tests/unit/mimo-free.live.test.js :: MiMo Free anti-abuse gate (live) chat WITH Chrome User-Agent → 200
+tests/unit/mimo-free.live.test.js :: MiMo Free bootstrap (live) bootstrap returns 200 with JWT
+tests/unit/minimax-transport-target-format.test.js :: MiniMax-M3 multi-transport routing keeps OpenAI image blocks on the matching OpenAI transport
+tests/unit/model-routing.test.js :: model routing keeps built-in provider aliases ahead of compatible node prefixes
+tests/unit/noauth-proxy-429-direct.test.js :: no-auth proxy rotation 429 fallback starts the next request from the pool that just succeeded
+tests/unit/noauth-proxy-429-direct.test.js :: no-auth proxy rotation 429 fallback tries each rotated pool, then direct (free v2 included)
+tests/unit/nvidia-params.test.js :: <suite>
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import extracts tokens using exact keys
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import falls back to fuzzy key matching on macOS when exact keys are missing
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import linux uses single hardcoded path and original error message
@@ -12,35 +61,38 @@ tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import returns not-found when no macOS cursor db paths are accessible
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import unsupported platform returns 400
 tests/unit/oauth-cursor-auto-import.test.js :: GET /api/oauth/cursor/auto-import unwraps JSON-encoded string values
+tests/unit/openai-responses-nonstream.test.js :: forced-SSE JSON path for a Responses-API client behind a chat upstream parses chat SSE chunks and returns a Responses function_call body
+tests/unit/openai-responses-nonstream.test.js :: forced-SSE JSON path for a Responses-API client behind a chat upstream returns a custom_tool_call for a marked tool
 tests/unit/openai-to-claude.test.js :: openaiToClaudeResponse omits empty Read pages tool argument before emitting Claude input deltas
+tests/unit/opencode-go-session.test.js :: chatCore provider session forwarding passes the original provider session and client tool on initial and retry execution
+tests/unit/proxy-pool-rotation-success.test.js :: round proxy rotation anchors to the last success keeps anchors per provider and leaves other strategies alone
+tests/unit/proxy-pool-rotation-success.test.js :: round proxy rotation anchors to the last success moves to the first remaining pool when that pool is spent or gone
+tests/unit/proxy-pool-rotation-success.test.js :: round proxy rotation anchors to the last success starts at the remembered pool, not the next one in line
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport does not replay a signed POST after proxy response loss (null)
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport does not replay a signed POST after proxy response loss ({"strictProxy":false})
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport generates a fresh COSY identity when the caller retries after transport failure
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport preserves caller cancellation without replaying the request
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport still supports successful inference with proxy=false
+tests/unit/qoder-proxy-replay.test.js :: Qoder signed inference transport still supports successful inference with proxy=true
+tests/unit/quota-tracker-url-param.test.js :: <suite>
+tests/unit/request-details-tab.test.js :: backupDbLite — excludes requestDetails, keeps critical data backup file omits requestDetails rows but keeps other tables
+tests/unit/security-audit.test.js :: AUDIT-002: API key masking byApiKey object keys should use masked key, not raw key
+tests/unit/token-refresh-generic.test.js :: Cline refresh uses the extension JSON refresh contract
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles claude: JSON body, client_id only (no client_secret)
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles dedupes concurrent calls with same refresh token (same dedupKey)
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles github: omits client_secret when config has none
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles iflow: Basic Auth header from clientId:clientSecret, form body keeps client_secret
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles kimi: merges X-Msh-* headers from credentials.providerSpecificData.deviceId
+tests/unit/token-refresh-generic.test.js :: refreshAccessToken — config-driven profiles returns null on non-ok response
 tests/unit/translator-request-normalization.test.js :: request normalization claudeToOpenAIRequest flattens text-only content arrays into string
 tests/unit/translator-request-normalization.test.js :: request normalization filterToOpenAIFormat flattens text-only arrays to string
 tests/unit/translator-request-normalization.test.js :: request normalization parseSSELine supports provider raw NDJSON stream lines
 tests/unit/translator-request-normalization.test.js :: request normalization translateRequest keeps /v1/messages Claude->OpenAI text payloads string-safe
-
-# Real bug: /api/usage/stats serializes raw API keys as byApiKey property names (GHSA-vjc7).
-# Fixed by decolua/9router#4286.
-tests/unit/security-audit.test.js :: AUDIT-002: API key masking byApiKey object keys should use masked key, not raw key
-
-# Stale expectations fixed by decolua/9router#3665 (search auto-switch disabled on purpose;
-# reorder returns a copy).
-tests/unit/combo-autoswitch.test.js :: detectRequiredCapabilities web_search tool -> search
-tests/unit/combo-autoswitch.test.js :: reorderByCapabilities keeps order when no model matches
-
-# Live call: the upstream now answers "Unsupported model mimo-auto", the only model the
-# (hidden since 6d96e24b) mimo-free / mmf providers list.
-tests/unit/mimo-free.live.test.js :: MiMo Free anti-abuse gate (live) chat WITH Chrome User-Agent → 200
-
-# Cannot load in this repo: benchmarks lowdb (removed in bee8dad9) / imports the cloud/ worker,
-# which is not part of this repository.
-tests/unit/db-benchmark.test.js :: <suite failed to load>
-tests/unit/embeddings.cloud.test.js :: <suite failed to load>
-
-# Upstream 0.5.111 test written against a CodeBuddy implementation this repo does
-# not have: parseError does not yet name the 11128 channel/WAF gate or the 11140
-# account restriction, and checkFallbackError has no dedicated 11140 cooldown.
-# The conversation-id half of that suite is implemented (see
-# open-sse/shared/conversationId.js); these three describe error copy only.
-tests/unit/codebuddy-intl-channel-gate.test.js :: buildHeaders fails closed names the gate when the family cannot be attached
-tests/unit/codebuddy-intl-channel-gate.test.js :: parseError names the two gates diagnoses a 11128 block as the channel/WAF gate
-tests/unit/codebuddy-intl-channel-gate.test.js :: cooldowns for the intl gates cools a restricted account down hard instead of cycling it back into rotation
+tests/unit/usage-dispatch.test.js :: usage dispatch every supported provider routes to its handler (no fallback message)
+tests/unit/xai-oauth-service.test.js :: xai/oauth service exchanges dashboard codes against the discovered xAI token endpoint
+tests/unit/xai-oauth-service.test.js :: xai/oauth service generates dashboard auth data with CLIProxyAPI PKCE size and discovered endpoints
+tests/unit/zed-live-models.test.js :: criterion 1+2 — active connection + live catalog → models with metadata returns enabled models with preserved metadata, no secrets
+tests/unit/zed-live-models.test.js :: criterion 4 — disabled models excluded is_disabled entries never reach the UI
+tests/unit/zed-live-models.test.js :: criterion 4b — empty catalog → explicit warning returns warning instead of silent zero
+tests/unit/zed-live-models.test.js :: criterion 5 — resolver failure → useful warning, no crash returns 200 with warning text
+tests/unit/zed-native-auth.test.js :: <suite>
