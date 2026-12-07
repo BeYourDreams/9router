@@ -1425,5 +1425,21 @@
   "Select all (imported models only)": "全选（仅可移除导入的模型）",
   "Remove selected": "移除选中",
   "Removing...": "移除中...",
-  "imported models": "个导入模型"
+  "imported models": "个导入模型",
+  "Gist Backup": "Gist 备份",
+  "Push the config database to a secret GitHub gist": "将配置数据库推送到私密 GitHub Gist",
+  "Auto sync": "自动同步",
+  "Uploads the whole database (API keys and OAuth tokens included). Use a token scoped to gists only.": "上传整个数据库（包含 API 密钥和 OAuth 令牌）。请使用仅限 gist 权限的令牌。",
+  "GitHub token": "GitHub 令牌",
+  "Backup password (optional)": "备份密码（可选）",
+  "File name": "文件名",
+  "Interval (min)": "间隔（分钟）",
+  "Gist id": "Gist ID",
+  "Sync now": "立即同步",
+  "Restore from gist": "自动拉取配置到本地",
+  "Saved - leave empty to keep": "已保存 - 留空则保持不变",
+  "Encrypt gist backup": "加密 Gist 备份",
+  "empty = create on first sync": "留空 = 首次同步时创建",
+  "Already up to date (no changes to upload)": "已是最新（无需上传更改）",
+  "Synced": "已同步"
 }

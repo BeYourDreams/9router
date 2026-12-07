@@ -197,5 +197,21 @@
   "Interval (seconds)": "間隔（秒）",
   "Minimum spacing between two model requests": "兩次模型請求之間的最小間隔",
   "Queue model requests globally — only one starts per interval": "全域排隊模型請求——每個間隔只啟動一個",
-  "Request Rate Limit": "請求速率限制"
+  "Request Rate Limit": "請求速率限制",
+  "Gist Backup": "Gist 備份",
+  "Push the config database to a secret GitHub gist": "將設定資料庫推送到私密 GitHub Gist",
+  "Auto sync": "自動同步",
+  "Uploads the whole database (API keys and OAuth tokens included). Use a token scoped to gists only.": "上傳整個資料庫（包含 API 金鑰和 OAuth 權杖）。請使用僅限 gist 權限的權杖。",
+  "GitHub token": "GitHub 權杖",
+  "Backup password (optional)": "備份密碼（選填）",
+  "File name": "檔案名稱",
+  "Interval (min)": "間隔（分鐘）",
+  "Gist id": "Gist ID",
+  "Sync now": "立即同步",
+  "Restore from gist": "自動拉取設定到本機",
+  "Saved - leave empty to keep": "已儲存 - 留空則保持不變",
+  "Encrypt gist backup": "加密 Gist 備份",
+  "empty = create on first sync": "留空 = 首次同步時建立",
+  "Already up to date (no changes to upload)": "已是最新（無需上傳變更）",
+  "Synced": "已同步"
 }
