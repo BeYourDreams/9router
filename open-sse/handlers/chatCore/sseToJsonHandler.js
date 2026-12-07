@@ -359,10 +359,13 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
     // When content is empty (e.g. thinking models that used all tokens for reasoning),
     // reasoning_content is the only useful output and must be preserved.
     // Previously this was unconditional, which broke Qwen3.5, Claude extended thinking, etc.
+    // ponytail: keep it when tool_calls exist — DeepSeek thinking models require
+    // reasoning_content echoed back on assistant tool-call turns (agent continuity).
     if (parsed?.choices) {
       for (const choice of parsed.choices) {
-        if (choice?.message?.reasoning_content && choice.message.content) {
-          delete choice.message.reasoning_content;
+        const msg = choice?.message;
+        if (msg?.reasoning_content && msg.content && !msg.tool_calls?.length) {
+          delete msg.reasoning_content;
         }
       }
     }

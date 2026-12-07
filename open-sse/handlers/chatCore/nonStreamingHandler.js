@@ -340,10 +340,13 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   // Strip reasoning_content only when content is non-empty.
   // When content is empty (e.g. thinking models that used all tokens for reasoning),
   // reasoning_content is the only useful output and must be preserved.
+  // ponytail: keep it when tool_calls exist — DeepSeek thinking models require
+  // reasoning_content echoed back on assistant tool-call turns (agent continuity).
   if (!isClaudeMessageResponse && !isResponsesResponse && translatedResponse?.choices) {
     for (const choice of translatedResponse.choices) {
-      if (choice?.message?.reasoning_content && choice.message.content) {
-        delete choice.message.reasoning_content;
+      const msg = choice?.message;
+      if (msg?.reasoning_content && msg.content && !msg.tool_calls?.length) {
+        delete msg.reasoning_content;
       }
     }
   }
