@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import { exportDb, importDb } from "@/lib/db/index.js";
 import { getSettings, updateSettings } from "@/lib/db/repos/settingsRepo.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 
 const GIST_API = "https://api.github.com/gists";
+const GIST_DESC = "9Router config backup (auto-sync)";
 const TICK_MS = 60 * 1000;
 // Without this a dead upstream proxy parks one attempt (and every tick with it)
 // for minutes: undici's own connect timeout is far longer than the sync interval.
@@ -33,10 +35,12 @@ export function shouldSyncNow(settings, now = Date.now()) {
 // gistSyncLastAt / gistSyncLastError are stripped too: they are bookkeeping this
 // module rewrites after every attempt, so leaving them in would make every
 // payload differ from the one already on the gist and disable the skip below.
+// gistSyncPassword stays local for the same reason as the token.
 function sanitizeForGist(payload) {
   const settings = { ...(payload.settings || {}), gistSyncToken: "" };
   delete settings.gistSyncLastAt;
   delete settings.gistSyncLastError;
+  delete settings.gistSyncPassword;
   return { ...payload, settings };
 }
 
@@ -61,17 +65,87 @@ async function getGist(token, gistId) {
   return res.json();
 }
 
-export async function syncConfigToGist(opts = {}) {
+// Lost local gistId (fresh setup, race, or failed post-create save): reuse an
+// existing 9Router gist instead of POSTing another duplicate. Best-effort.
+async function findReusableGistId(token, filename) {
+  const res = await fetch(GIST_API + "?per_page=100", {
+    headers: gistHeaders(token),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) return "";
+  const list = await res.json().catch(() => []);
+  if (!Array.isArray(list)) return "";
+  const hit = list.find((g) => g?.description === GIST_DESC && g?.files?.[filename]);
+  return hit?.id || "";
+}
+
+const ENC_PREFIX = "9r-enc:v1:";
+
+export function encryptBackup(plainText, password) {
+  const pw = String(password || "");
+  if (!pw) return plainText;
+  const salt = crypto.randomBytes(16);
+  const key = crypto.scryptSync(pw, salt, 32);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const ct = Buffer.concat([cipher.update(plainText, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return ENC_PREFIX + Buffer.concat([salt, iv, tag, ct]).toString("base64");
+}
+
+export function decryptBackup(text, password) {
+  const raw = String(text || "");
+  if (!raw.startsWith(ENC_PREFIX)) return raw;
+  const pw = String(password || "");
+  if (!pw) throw new Error("Backup is encrypted but gistSyncPassword is not set");
+  const buf = Buffer.from(raw.slice(ENC_PREFIX.length), "base64");
+  if (buf.length < 16 + 12 + 16 + 1) throw new Error("Encrypted backup is malformed");
+  const salt = buf.subarray(0, 16);
+  const iv = buf.subarray(16, 28);
+  const tag = buf.subarray(28, 44);
+  const ct = buf.subarray(44);
+  const key = crypto.scryptSync(pw, salt, 32);
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  try {
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+  } catch {
+    throw new Error("Failed to decrypt backup (wrong password or corrupted data)");
+  }
+}
+
+export function isEncryptedBackup(text) {
+  return String(text || "").startsWith(ENC_PREFIX);
+}
+
+// Shared lock: scheduler tick and manual sync-now must not race into two POSTs.
+let inFlight = null;
+
+export function syncConfigToGist(opts = {}) {
+  if (inFlight) return inFlight;
+  const p = syncConfigToGistUnlocked(opts);
+  inFlight = p;
+  // ponytail: cleanup-only branch; caller owns the rejection.
+  void p.finally(() => { if (inFlight === p) inFlight = null; }).catch(() => {});
+  return p;
+}
+
+async function syncConfigToGistUnlocked(opts = {}) {
   const settings = opts.settings || (await getSettings());
   const token = (settings.gistSyncToken || "").trim();
   if (!token) {
     throw new Error("GitHub token (gistSyncToken) is not configured");
   }
   const filename = settings.gistSyncFilename || "9router-config.json";
+  const backupPassword = String(settings.gistSyncPassword || "");
   const payload = await exportDb();
-  const contentStr = JSON.stringify(sanitizeForGist(payload), null, 2);
+  const contentStr = encryptBackup(JSON.stringify(sanitizeForGist(payload), null, 2), backupPassword);
 
-  const gistId = (settings.gistSyncId || "").trim();
+  let gistId = (settings.gistSyncId || "").trim();
+  if (!gistId) {
+    gistId = await findReusableGistId(token, filename).catch(() => "");
+    if (gistId) await updateSettings({ gistSyncId: gistId }).catch(() => {});
+  }
 
   // Gists keep every revision, so an unchanged config must not be pushed. Read
   // the copy that is out there first; a failed or unexpected read just falls
@@ -99,7 +173,7 @@ export async function syncConfigToGist(opts = {}) {
         headers: { ...gistHeaders(token), "Content-Type": "application/json" },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         body: JSON.stringify({
-          description: "9Router config backup (auto-sync)",
+          description: GIST_DESC,
           public: false,
           files: { [filename]: { content: contentStr } },
         }),
@@ -111,11 +185,16 @@ export async function syncConfigToGist(opts = {}) {
   }
   const data = await res.json();
   const newGistId = data.id || gistId;
-  await updateSettings({
-    gistSyncId: newGistId,
-    gistSyncLastAt: new Date().toISOString(),
-    gistSyncLastError: "",
-  });
+  try {
+    await updateSettings({
+      gistSyncId: newGistId,
+      gistSyncLastAt: new Date().toISOString(),
+      gistSyncLastError: "",
+    });
+  } catch (err) {
+    // Gist was already created remotely; surface the id so it is not orphaned.
+    throw new Error("Gist " + newGistId + " created but failed to save locally: " + (err?.message || err));
+  }
   return { ok: true, gistId: newGistId, htmlUrl: data.html_url || "" };
 }
 
@@ -133,7 +212,8 @@ export async function restoreConfigFromGist(opts = {}) {
   const name = files[preferred] ? preferred : Object.keys(files)[0];
   if (!name || !files[name]?.content) throw new Error("Gist has no readable config file");
 
-  const payload = JSON.parse(files[name].content);
+  const raw = decryptBackup(files[name].content, settings.gistSyncPassword || "");
+  const payload = JSON.parse(raw);
   // Keep this machine's sync credentials: sync strips the token from the upload,
   // and the local enable flag / gist id must survive a restore.
   payload.settings = {
@@ -143,6 +223,7 @@ export async function restoreConfigFromGist(opts = {}) {
     gistSyncEnabled: settings.gistSyncEnabled === true,
     gistSyncFilename: preferred,
     gistSyncIntervalMinutes: normalizeGistIntervalMinutes(settings.gistSyncIntervalMinutes),
+    gistSyncPassword: String(settings.gistSyncPassword || ""),
   };
   await importDb(payload);
   await updateSettings({ gistSyncLastError: "" });
@@ -159,7 +240,6 @@ export async function restoreConfigFromGist(opts = {}) {
 // One 60s timer for the whole process: reading the interval from settings each
 // tick means a changed `gistSyncIntervalMinutes` needs no timer restart.
 let timer = null;
-let inFlight = null;
 
 async function gistTick() {
   if (inFlight) return inFlight;
@@ -170,23 +250,18 @@ async function gistTick() {
     return;
   }
   if (!shouldSyncNow(settings)) return;
-  inFlight = syncConfigToGist({ settings })
-    .then((r) => {
-      console.log("[GistSync] " + (r.skipped ? "unchanged, skipped gist " : "synced gist ") + r.gistId);
-    })
-    .catch(async (error) => {
-      const message = String(error?.message || error).slice(0, 500);
-      console.warn("[GistSync] failed:", message);
-      // Stamping lastAt on failure too: a dead token must retry on the
-      // configured interval, not every 60s.
-      try {
-        await updateSettings({ gistSyncLastError: message, gistSyncLastAt: new Date().toISOString() });
-      } catch { /* best effort */ }
-    })
-    .finally(() => {
-      inFlight = null;
-    });
-  return inFlight;
+  try {
+    const r = await syncConfigToGist({ settings });
+    console.log("[GistSync] " + (r.skipped ? "unchanged, skipped gist " : "synced gist ") + r.gistId);
+  } catch (error) {
+    const message = String(error?.message || error).slice(0, 500);
+    console.warn("[GistSync] failed:", message);
+    // Stamping lastAt on failure too: a dead token must retry on the
+    // configured interval, not every 60s.
+    try {
+      await updateSettings({ gistSyncLastError: message, gistSyncLastAt: new Date().toISOString() });
+    } catch { /* best effort */ }
+  }
 }
 
 export function startGistSyncScheduler() {
@@ -201,4 +276,4 @@ export function startGistSyncScheduler() {
   if (kickoff.unref) kickoff.unref();
 }
 
-export const __test__ = { gistTick, sanitizeForGist };
+export const __test__ = { gistTick, sanitizeForGist, findReusableGistId, encryptBackup, decryptBackup, isEncryptedBackup };
