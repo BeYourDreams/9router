@@ -56,11 +56,14 @@ describe("gist sync gating", () => {
 
 describe("syncConfigToGist", () => {
   it("creates a gist and never uploads the sync token itself", async () => {
-    h.fetch.mockResolvedValue(okJson({ id: "gist-1", html_url: "https://gist/1" }));
+    h.fetch
+      .mockResolvedValueOnce(okJson([])) // findReusableGistId: no existing gist
+      .mockResolvedValueOnce(okJson({ id: "gist-1", html_url: "https://gist/1" })); // POST
     const out = await syncConfigToGist({ settings: WITH_TOKEN });
     expect(out).toEqual({ ok: true, gistId: "gist-1", htmlUrl: "https://gist/1" });
 
-    const [url, init] = h.fetch.mock.calls[0];
+    expect(h.fetch.mock.calls[0][0]).toBe("https://api.github.com/gists?per_page=100");
+    const [url, init] = h.fetch.mock.calls[1];
     expect(url).toBe("https://api.github.com/gists");
     expect(init.method).toBe("POST");
     expect(init.signal instanceof AbortSignal).toBe(true);
@@ -72,6 +75,35 @@ describe("syncConfigToGist", () => {
     expect(h.updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({ gistSyncId: "gist-1", gistSyncLastError: "" }),
     );
+  });
+
+  it("reuses an existing gist when local id is missing (no duplicate POST)", async () => {
+    const remote = JSON.stringify({ settings: { gistSyncToken: "", cloudEnabled: true } }, null, 2);
+    h.exportDb.mockResolvedValue({ settings: { gistSyncToken: "tok-1", cloudEnabled: true } });
+    h.fetch
+      .mockResolvedValueOnce(okJson([{ id: "old-1", description: "9Router config backup (auto-sync)", files: { "9router-config.json": {} } }]))
+      .mockResolvedValueOnce(okJson({ id: "old-1", html_url: "https://g/old-1", files: { "9router-config.json": { content: remote } } }));
+    const out = await syncConfigToGist({ settings: WITH_TOKEN });
+    expect(out).toEqual({ ok: true, skipped: true, gistId: "old-1", htmlUrl: "https://g/old-1" });
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    expect(h.fetch.mock.calls[0][0]).toBe("https://api.github.com/gists?per_page=100");
+    expect(h.fetch.mock.calls[1][0]).toBe("https://api.github.com/gists/old-1");
+    expect(h.fetch.mock.calls[1][1].method).toBeUndefined(); // GET
+    expect(h.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ gistSyncId: "old-1" }));
+  });
+
+  it("serializes concurrent syncs so only one create runs", async () => {
+    let resolveList;
+    const listPromise = new Promise((r) => { resolveList = r; });
+    h.fetch
+      .mockImplementationOnce(() => listPromise) // first call: list (hangs)
+      .mockResolvedValueOnce(okJson({ id: "gist-1", html_url: "https://gist/1" })); // POST
+    const p1 = syncConfigToGist({ settings: WITH_TOKEN });
+    const p2 = syncConfigToGist({ settings: WITH_TOKEN });
+    resolveList(okJson([]));
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(h.fetch).toHaveBeenCalledTimes(2); // list + one POST, not duplicated
   });
 
   it("patches the known gist instead of creating a second one", async () => {
@@ -165,6 +197,44 @@ describe("restoreConfigFromGist", () => {
   });
 });
 
+describe("backup encryption", () => {
+  it("round-trips with password and rejects wrong password", () => {
+    const plain = JSON.stringify({ a: 1, b: "x" });
+    const enc = mod.__test__.encryptBackup(plain, "pw-1");
+    expect(enc).not.toBe(plain);
+    expect(mod.__test__.isEncryptedBackup(enc)).toBe(true);
+    expect(mod.__test__.decryptBackup(enc, "pw-1")).toBe(plain);
+    expect(() => mod.__test__.decryptBackup(enc, "wrong")).toThrow(/wrong password|decrypt/i);
+    expect(mod.__test__.decryptBackup(plain, "pw-1")).toBe(plain); // plaintext passthrough
+  });
+
+  it("uploads encrypted content and restores it", async () => {
+    h.exportDb.mockResolvedValue({ settings: { gistSyncToken: "tok-1", cloudEnabled: true } });
+    h.fetch
+      .mockResolvedValueOnce(okJson([]))
+      .mockResolvedValueOnce(okJson({ id: "g1", html_url: "https://g/1" }));
+    await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncPassword: "secret" } });
+    const sent = h.fetch.mock.calls[1][1].body;
+    const content = JSON.parse(sent).files["9router-config.json"].content;
+    expect(mod.__test__.isEncryptedBackup(content)).toBe(true);
+    expect(content.startsWith("9r-enc:v1:")).toBe(true);
+
+    // restore decrypts
+    h.fetch.mockReset();
+    h.fetch.mockResolvedValue(okJson({ files: { "9router-config.json": { content } } }));
+    const res = await restoreConfigFromGist({ settings: { ...WITH_TOKEN, gistSyncId: "g1", gistSyncPassword: "secret" } });
+    expect(res).toEqual({ ok: true, file: "9router-config.json" });
+    const payload = h.importDb.mock.calls.at(-1)[0];
+    expect(payload.settings.cloudEnabled).toBe(true);
+    expect(payload.settings.gistSyncPassword).toBe("secret");
+  });
+
+  it("fails clearly when backup is encrypted but password missing", async () => {
+    h.fetch.mockResolvedValue(okJson({ files: { "9router-config.json": { content: "9r-enc:v1:AAAA" } } }));
+    await expect(restoreConfigFromGist({ settings: { ...WITH_TOKEN, gistSyncId: "g1", gistSyncPassword: "" } })).rejects.toThrow(/encrypted/i);
+  });
+});
+
 describe("scheduler", () => {
   it("is defined, idempotent, and uploads only when due", async () => {
     expect(typeof mod.startGistSyncScheduler).toBe("function");
@@ -175,9 +245,11 @@ describe("scheduler", () => {
     spy.mockRestore();
 
     h.getSettings.mockResolvedValue(WITH_TOKEN);
-    h.fetch.mockResolvedValue(okJson({ id: "gx" }));
+    h.fetch
+      .mockResolvedValueOnce(okJson([]))
+      .mockResolvedValueOnce(okJson({ id: "gx" }));
     await mod.__test__.gistTick();
-    expect(h.fetch).toHaveBeenCalledTimes(1);
+    expect(h.fetch).toHaveBeenCalledTimes(2); // list + POST
 
     h.fetch.mockClear();
     h.getSettings.mockResolvedValue({ ...WITH_TOKEN, gistSyncLastAt: new Date().toISOString() });
@@ -187,7 +259,9 @@ describe("scheduler", () => {
 
   it("records the failure and stamps lastAt so it retries on the interval", async () => {
     h.getSettings.mockResolvedValue(WITH_TOKEN);
-    h.fetch.mockResolvedValue({ ok: false, status: 401, json: async () => ({}), text: async () => "Bad credentials" });
+    h.fetch
+      .mockResolvedValueOnce(okJson([]))
+      .mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}), text: async () => "Bad credentials" });
     await mod.__test__.gistTick();
     const patch = h.updateSettings.mock.calls.at(-1)[0];
     expect(patch.gistSyncLastError).toMatch(/401/);

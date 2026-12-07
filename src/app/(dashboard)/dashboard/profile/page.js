@@ -28,7 +28,7 @@ export default function ProfilePage() {
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
   const pendingImportRef = useRef(null);
-  const [gist, setGist] = useState({ enabled: false, token: "", tokenSet: false, filename: "", intervalMinutes: 10, gistId: "" });
+  const [gist, setGist] = useState({ enabled: false, token: "", tokenSet: false, password: "", passwordSet: false, filename: "", intervalMinutes: 10, gistId: "" });
   const [gistStatus, setGistStatus] = useState({ type: "", message: "" });
   const [gistLoading, setGistLoading] = useState(false);
   const [gistRestoreOpen, setGistRestoreOpen] = useState(false);
@@ -138,6 +138,8 @@ export default function ProfilePage() {
         enabled: d.gistSyncEnabled === true,
         token: "",
         tokenSet: d.gistSyncTokenSet === true,
+        password: "",
+        passwordSet: d.gistSyncPasswordSet === true,
         filename: d.gistSyncFilename || "",
         intervalMinutes: d.gistSyncIntervalMinutes || 10,
         gistId: d.gistSyncId || "",
@@ -824,6 +826,7 @@ const updateOutboundProxy = async (e) => {
         gistSyncId: gist.gistId,
       };
       if (gist.token.trim()) body.gistSyncToken = gist.token.trim();
+      if (gist.password.trim()) body.gistSyncPassword = gist.password;
       const res = await fetch("/api/settings/gist-sync", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -831,7 +834,7 @@ const updateOutboundProxy = async (e) => {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to save gist settings");
-      setGist((prev) => ({ ...prev, token: "" }));
+      setGist((prev) => ({ ...prev, token: "", password: "" }));
       await loadGist();
       setGistStatus({ type: "success", message: "Saved" });
     } catch (err) {
@@ -996,14 +999,25 @@ const observabilityEnabled = settings.enableObservability === true;
               </div>
               <Toggle checked={gist.enabled} onChange={() => setGist((p) => ({ ...p, enabled: !p.enabled }))} disabled={gistLoading} />
             </div>
-            <div className="flex flex-col gap-2 pt-4 border-t border-border/50">
-              <label className="text-xs sm:text-sm font-medium">GitHub token</label>
-              <Input
-                type="password"
-                placeholder={gist.tokenSet ? "Saved - leave empty to keep" : "github_pat_... or classic token"}
-                value={gist.token}
-                onChange={(e) => setGist((p) => ({ ...p, token: e.target.value }))}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-border/50">
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">GitHub token</label>
+                <Input
+                  type="password"
+                  placeholder={gist.tokenSet ? "Saved - leave empty to keep" : "github_pat_... or classic token"}
+                  value={gist.token}
+                  onChange={(e) => setGist((p) => ({ ...p, token: e.target.value }))}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <label className="text-xs sm:text-sm font-medium">Backup password (optional)</label>
+                <Input
+                  type="password"
+                  placeholder={gist.passwordSet ? "Saved - leave empty to keep" : "Encrypt gist backup"}
+                  value={gist.password}
+                  onChange={(e) => setGist((p) => ({ ...p, password: e.target.value }))}
+                />
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="flex flex-col gap-2">

@@ -21,6 +21,7 @@ export async function GET() {
       gistSyncIntervalMinutes: normalizeGistIntervalMinutes(s.gistSyncIntervalMinutes),
       gistSyncLastAt: s.gistSyncLastAt || "",
       gistSyncLastError: s.gistSyncLastError || "",
+      gistSyncPasswordSet: Boolean(String(s.gistSyncPassword || "").trim()),
     });
   } catch (error) {
     return NextResponse.json({ error: error?.message || "Failed" }, { status: 500 });
@@ -33,6 +34,7 @@ export async function PATCH(request) {
     const updates = {};
     if (typeof body.gistSyncEnabled === "boolean") updates.gistSyncEnabled = body.gistSyncEnabled;
     if (typeof body.gistSyncToken === "string") updates.gistSyncToken = body.gistSyncToken.trim();
+    if (typeof body.gistSyncPassword === "string") updates.gistSyncPassword = body.gistSyncPassword;
     if (typeof body.gistSyncId === "string") updates.gistSyncId = body.gistSyncId.trim();
     if (typeof body.gistSyncFilename === "string" && body.gistSyncFilename.trim()) {
       updates.gistSyncFilename = body.gistSyncFilename.trim();

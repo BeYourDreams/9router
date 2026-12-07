@@ -85,6 +85,7 @@ const DEFAULT_SETTINGS = {
   gistSyncIntervalMinutes: 10,
   gistSyncLastAt: "",
   gistSyncLastError: "",
+  gistSyncPassword: "",
 };
 
 // Hard ceiling for the observability body cap: every stored row can carry 4
