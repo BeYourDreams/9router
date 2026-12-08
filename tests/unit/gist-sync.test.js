@@ -149,6 +149,39 @@ describe("syncConfigToGist", () => {
     expect(h.fetch.mock.calls[1][1].method).toBe("PATCH");
   });
 
+  it("re-reads after a 409 and treats it as synced when remote already matches", async () => {
+    const remote = JSON.stringify({ settings: { gistSyncToken: "", cloudEnabled: true } }, null, 2);
+    h.exportDb.mockResolvedValue({ settings: { gistSyncToken: "tok-1", cloudEnabled: true } });
+    h.fetch
+      .mockResolvedValueOnce(okJson({ id: "gist-9", files: { "9router-config.json": { content: "{\"settings\":{}}" } } })) // GET: differs
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}), text: async () => "Gist cannot be updated." }) // PATCH: 409
+      .mockResolvedValueOnce(okJson({ id: "gist-9", html_url: "https://g/9", files: { "9router-config.json": { content: remote } } })); // re-read: matches
+    const out = await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(out).toEqual({ ok: true, skipped: true, gistId: "gist-9", htmlUrl: "https://g/9" });
+    expect(h.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries once on 409 conflict (last-write-wins) and succeeds", async () => {
+    h.fetch
+      .mockResolvedValueOnce(okJson({ id: "gist-9", files: { "9router-config.json": { content: "{\"settings\":{}}" } } })) // GET: differs
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}), text: async () => "Gist cannot be updated." }) // PATCH: 409
+      .mockResolvedValueOnce(okJson({ id: "gist-9", html_url: "https://g/9", files: { "9router-config.json": { content: "{\"settings\":{\"other\":1}}" } } })) // re-read: differs
+      .mockResolvedValueOnce(okJson({ id: "gist-9", html_url: "https://g/9" })); // retry PATCH: ok
+    const out = await syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } });
+    expect(out).toEqual({ ok: true, gistId: "gist-9", htmlUrl: "https://g/9" });
+    expect(h.fetch).toHaveBeenCalledTimes(4);
+    expect(h.fetch.mock.calls[3][1].method).toBe("PATCH");
+  });
+
+  it("surfaces an actionable error when 409 retry also fails", async () => {
+    h.fetch
+      .mockResolvedValueOnce(okJson({ id: "gist-9", files: { "9router-config.json": { content: "{\"settings\":{}}" } } })) // GET
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}), text: async () => "Gist cannot be updated." }) // PATCH
+      .mockResolvedValueOnce(okJson({ id: "gist-9", files: { "9router-config.json": { content: "{\"settings\":{}}" } } })) // re-read: still differs
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}), text: async () => "Gist cannot be updated." }); // retry PATCH: 409
+    await expect(syncConfigToGist({ settings: { ...WITH_TOKEN, gistSyncId: "gist-9" } })).rejects.toThrow(/clear gistSyncId/);
+  });
+
   it("leaves the per-machine sync bookkeeping out of the payload", () => {
     const s = mod.__test__.sanitizeForGist({
       settings: { gistSyncToken: "t", gistSyncLastAt: "2020-01-01T00:00:00.000Z", gistSyncLastError: "x", gistSyncId: "g1" },

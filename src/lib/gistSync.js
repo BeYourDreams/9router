@@ -181,6 +181,29 @@ async function syncConfigToGistUnlocked(opts = {}) {
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    // 409: usually two machines wrote the same gist. Re-read; if identical, done.
+    // Otherwise retry once (last-write-wins) so normal cross-machine sync converges.
+    if (res.status === 409 && gistId) {
+      const remote = await getGist(token, gistId).catch(() => null);
+      const file = remote?.files?.[filename];
+      if (file && !file.truncated && file.content === contentStr) {
+        await updateSettings({ gistSyncLastAt: new Date().toISOString(), gistSyncLastError: "" }).catch(() => {});
+        return { ok: true, skipped: true, gistId, htmlUrl: remote?.html_url || "" };
+      }
+      const retry = await fetch(GIST_API + "/" + gistId, {
+        method: "PATCH",
+        headers: { ...gistHeaders(token), "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        body: JSON.stringify({ files: { [filename]: { content: contentStr } } }),
+      });
+      if (retry.ok) {
+        const d = await retry.json().catch(() => ({}));
+        await updateSettings({ gistSyncId: gistId, gistSyncLastAt: new Date().toISOString(), gistSyncLastError: "" }).catch(() => {});
+        return { ok: true, gistId, htmlUrl: d.html_url || remote?.html_url || "" };
+      }
+      const t2 = await retry.text().catch(() => "");
+      throw new Error("GitHub Gist API 409: " + t2.slice(0, 300) + " (conflict; last-write-wins retry failed - clear gistSyncId for a fresh gist)");
+    }
     throw new Error("GitHub Gist API " + res.status + ": " + text.slice(0, 300));
   }
   const data = await res.json();
