@@ -129,6 +129,11 @@ export function mergeWithDefaults(raw) {
   if (raw && raw.gistSyncEnabled === true && raw.gistSyncAutoUploadEnabled === undefined) {
     merged.gistSyncAutoUploadEnabled = true;
   }
+  // Gist sync is one-directional (二选一): both auto flags on would import-then-upload
+  // every tick and erase local-only changes. Upload wins on legacy rows.
+  if (merged.gistSyncAutoUploadEnabled === true && merged.gistSyncAutoDownloadEnabled === true) {
+    merged.gistSyncAutoDownloadEnabled = false;
+  }
   for (const [key, defVal] of Object.entries(DEFAULT_SETTINGS)) {
     if (merged[key] === undefined) {
       if (

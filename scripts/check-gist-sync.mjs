@@ -105,4 +105,44 @@ assert.equal(merged.gistSyncAutoDownloadEnabled, true);
 assert.equal(merged.gistSyncPassword, 'pw');
 assert.equal(merged.gistSyncLastUploadAt, 'u');
 
+
+// --- settingsRepo: auto-upload / auto-download mutual exclusion (二选一) ---
+// settingsRepo pulls in the @/ -aliased db layer, which plain node cannot
+// import, so slice the pure parts out of the source (same idea as above).
+const repoSrc = fs.readFileSync('D:/AI/9router/src/lib/db/repos/settingsRepo.js', 'utf8');
+function sliceBlock(source, startPrefix, endLine) {
+  const lines = source.split(String.fromCharCode(10));
+  const start = lines.findIndex(function (l) { return l.startsWith(startPrefix); });
+  if (start < 0) throw new Error('missing ' + startPrefix);
+  let end = start;
+  while (lines[end] !== endLine) {
+    end++;
+    if (end >= lines.length) throw new Error('unterminated ' + startPrefix);
+  }
+  return lines.slice(start, end + 1).join(String.fromCharCode(10));
+}
+function repoLine(prefix) {
+  const hit = repoSrc.split(String.fromCharCode(10)).find(function (l) { return l.startsWith(prefix); });
+  if (!hit) throw new Error('missing ' + prefix);
+  return hit;
+}
+const repoCode = [
+  repoLine('const DEFAULT_MITM_ROUTER_BASE'),
+  repoLine('const DEFAULT_HEADROOM_URL'),
+  sliceBlock(repoSrc, 'const DEFAULT_SETTINGS = {', '};'),
+  repoLine('const OBSERVABILITY_MAX_JSON_SIZE_KB_LIMIT'),
+  repoLine('const REQUEST_PACE_SECONDS_LIMIT'),
+  sliceBlock(repoSrc, 'export function normalizeObservabilityMaxJsonSize', '}'),
+  sliceBlock(repoSrc, 'export function normalizeRequestPaceSeconds', '}'),
+  sliceBlock(repoSrc, 'export function mergeWithDefaults', '}').replace('export function', 'function'),
+  'export { mergeWithDefaults };',
+].join(String.fromCharCode(10));
+const repoMod = await import('data:text/javascript,' + encodeURIComponent(repoCode));
+const bothOn = repoMod.mergeWithDefaults({ gistSyncAutoUploadEnabled: true, gistSyncAutoDownloadEnabled: true });
+assert.equal(bothOn.gistSyncAutoUploadEnabled, true);
+assert.equal(bothOn.gistSyncAutoDownloadEnabled, false, 'both-on must coerce to upload-only');
+assert.equal(repoMod.mergeWithDefaults({ gistSyncAutoUploadEnabled: true }).gistSyncAutoDownloadEnabled, false);
+assert.equal(repoMod.mergeWithDefaults({ gistSyncAutoDownloadEnabled: true }).gistSyncAutoUploadEnabled, false);
+assert.equal(repoMod.mergeWithDefaults({ gistSyncEnabled: true, gistSyncAutoDownloadEnabled: true }).gistSyncAutoDownloadEnabled, false);
+
 console.log('ok');

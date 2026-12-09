@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { exportDb, importDb, mergeDb } from "@/lib/db/index.js";
+import { exportDb, importDb } from "@/lib/db/index.js";
 import { getSettings, updateSettings } from "@/lib/db/repos/settingsRepo.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 
@@ -274,6 +274,11 @@ async function readRemotePayload(settings) {
 export async function restoreConfigFromGist(opts = {}) {
   const settings = opts.settings || (await getSettings());
   const { payload, file, contentStr } = await readRemotePayload(settings);
+  // Unchanged since the last download/upload: stamp the tick and skip the wipe.
+  if (contentStr === lastDownloadHash) {
+    await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
+    return { ok: true, skipped: true, file };
+  }
   payload.settings = preserveLocalSyncSettings(payload, settings);
   await importDb(payload);
   lastDownloadHash = contentStr;
@@ -282,28 +287,6 @@ export async function restoreConfigFromGist(opts = {}) {
     applyOutboundProxyEnv(await getSettings());
   } catch (err) {
     console.warn("[GistSync] post-restore proxy env failed:", err?.message);
-  }
-  return { ok: true, file };
-}
-
-// Download remote config and merge into local DB (upsert, keep local-only records).
-export async function mergeConfigFromGist(opts = {}) {
-  const settings = opts.settings || (await getSettings());
-  const { payload, file, contentStr } = await readRemotePayload(settings);
-  if (contentStr === lastDownloadHash) {
-    await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
-    return { ok: true, skipped: true, file };
-  }
-  // Merge settings object: remote wins, local keeps unknown keys, sync creds preserved.
-  payload.settings = { ...(settings || {}), ...(payload.settings || {}) };
-  payload.settings = preserveLocalSyncSettings(payload, settings);
-  await mergeDb(payload);
-  lastDownloadHash = contentStr;
-  await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
-  try {
-    applyOutboundProxyEnv(await getSettings());
-  } catch (err) {
-    console.warn("[GistSync] post-merge proxy env failed:", err?.message);
   }
   return { ok: true, file };
 }
@@ -320,12 +303,13 @@ async function gistTick() {
     return;
   }
 
-  // Download first (pull remote), then upload (push merged/local state).
+  // Auto-download is a pure import: the gist copy replaces the local DB.
+  // Mutual exclusion with auto-upload keeps this from ping-ponging.
   if (shouldDownloadNow(settings)) {
     try {
-      const r = await mergeConfigFromGist({ settings });
-      console.log("[GistSync] " + (r.skipped ? "download unchanged " : "downloaded+merged ") + r.file);
-      settings = await getSettings(); // refresh after merge
+      const r = await restoreConfigFromGist({ settings });
+      console.log("[GistSync] " + (r.skipped ? "download unchanged " : "downloaded+imported ") + r.file);
+      settings = await getSettings(); // refresh after import
     } catch (error) {
       const message = String(error?.message || error).slice(0, 500);
       console.warn("[GistSync] download failed:", message);
