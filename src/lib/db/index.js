@@ -135,6 +135,95 @@ export async function exportDb() {
   return out;
 }
 
+function upsertPayload(db, payload) {
+  // Settings
+  if (payload.settings) {
+    db.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(payload.settings)]);
+  }
+
+  for (const c of payload.providerConnections || []) {
+    const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
+    db.run(
+      `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+    );
+  }
+  for (const n of payload.providerNodes || []) {
+    const { id, type, name, createdAt, updatedAt, ...rest } = n;
+    db.run(
+      `INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
+      [id, type || null, name || null, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+    );
+  }
+  for (const p of payload.proxyPools || []) {
+    const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
+    db.run(
+      `INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
+      [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+    );
+  }
+  for (const k of payload.apiKeys || []) {
+    // Per-key access: a backup without `access` (older version) restores
+    // unrestricted, exactly as before; a malformed `access` is refused.
+    let access = KEY_ACCESS_UNRESTRICTED;
+    if (k.access !== undefined) {
+      const checked = validateKeyAccessInput(k.access);
+      if (!checked.ok) throw new Error(`apiKeys ${k.id}: ${checked.error}`);
+      access = checked.value;
+    }
+    const cols = keyAccessToColumns(access);
+    db.run(
+      `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+      [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow]
+    );
+  }
+  for (const c of payload.combos || []) {
+    db.run(
+      `INSERT OR REPLACE INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
+      [c.id, c.name, c.kind || null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
+    );
+  }
+  for (const [a, m] of Object.entries(payload.modelAliases || {})) {
+    db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('modelAliases', ?, ?)`, [a, stringifyJson(m)]);
+  }
+  for (const m of payload.customModels || []) {
+    const k = `${m.providerAlias}|${m.id}|${m.type || "llm"}`;
+    db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, stringifyJson(m)]);
+  }
+  for (const [tool, mappings] of Object.entries(payload.mitmAlias || {})) {
+    db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('mitmAlias', ?, ?)`, [tool, stringifyJson(mappings || {})]);
+  }
+  for (const [provider, models] of Object.entries(payload.pricing || {})) {
+    db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('pricing', ?, ?)`, [provider, stringifyJson(models || {})]);
+  }
+  // Restore from the allow-list: a model absent from it is disabled by
+  // default. Backups written before enabledModels existed carry no choice,
+  // so they leave every model enabled.
+  if (payload.enabledModels !== undefined) {
+    if (!payload.enabledModels || typeof payload.enabledModels !== "object" || Array.isArray(payload.enabledModels)) {
+      throw new Error("enabledModels must be an object");
+    }
+    const enabled = payload.enabledModels;
+    for (const [key, ids] of Object.entries(enabled)) {
+      if (!Array.isArray(ids)) throw new Error(`enabledModels ${key}: expected an array`);
+    }
+    const customModels = [];
+    for (const r of db.all(`SELECT value FROM kv WHERE scope = 'customModels'`)) customModels.push(parseJson(r.value, {}));
+    const keys = new Set([
+      ...Object.keys(enabled),
+      ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
+      ...customModels.map(m => m.providerAlias),
+    ]);
+    for (const key of keys) {
+      const on = new Set(enabled[key] || []);
+      const off = knownModelIds(key, customModels).filter(id => !on.has(id));
+      if (off.length) {
+        db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('disabledModels', ?, ?)`, [key, stringifyJson(off)]);
+      }
+    }
+  }
+}
+
 export async function importDb(payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Invalid database payload");
@@ -150,95 +239,19 @@ export async function importDb(payload) {
     db.run(`DELETE FROM apiKeys`);
     db.run(`DELETE FROM combos`);
     db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing', 'disabledModels')`);
-
-    // Settings
-    if (payload.settings) {
-      db.run(`INSERT INTO settings(id, data) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data`, [stringifyJson(payload.settings)]);
-    }
-
-    for (const c of payload.providerConnections || []) {
-      const { id, provider, authType, name, email, priority, isActive, createdAt, updatedAt, ...rest } = c;
-      db.run(
-        `INSERT OR REPLACE INTO providerConnections(id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, provider, authType || "oauth", name || null, email || null, priority || null, isActive === false ? 0 : 1, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
-      );
-    }
-    for (const n of payload.providerNodes || []) {
-      const { id, type, name, createdAt, updatedAt, ...rest } = n;
-      db.run(
-        `INSERT OR REPLACE INTO providerNodes(id, type, name, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [id, type || null, name || null, stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
-      );
-    }
-    for (const p of payload.proxyPools || []) {
-      const { id, isActive, testStatus, createdAt, updatedAt, ...rest } = p;
-      db.run(
-        `INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
-      );
-    }
-    for (const k of payload.apiKeys || []) {
-      // Per-key access: a backup without `access` (older version) restores
-      // unrestricted, exactly as before; a malformed `access` is refused.
-      let access = KEY_ACCESS_UNRESTRICTED;
-      if (k.access !== undefined) {
-        const checked = validateKeyAccessInput(k.access);
-        if (!checked.ok) throw new Error(`apiKeys ${k.id}: ${checked.error}`);
-        access = checked.value;
-      }
-      const cols = keyAccessToColumns(access);
-      db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow]
-      );
-    }
-    for (const c of payload.combos || []) {
-      db.run(
-        `INSERT OR REPLACE INTO combos(id, name, kind, models, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
-        [c.id, c.name, c.kind || null, stringifyJson(c.models || []), c.createdAt || new Date().toISOString(), c.updatedAt || new Date().toISOString()]
-      );
-    }
-    for (const [a, m] of Object.entries(payload.modelAliases || {})) {
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('modelAliases', ?, ?)`, [a, stringifyJson(m)]);
-    }
-    for (const m of payload.customModels || []) {
-      const k = `${m.providerAlias}|${m.id}|${m.type || "llm"}`;
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('customModels', ?, ?)`, [k, stringifyJson(m)]);
-    }
-    for (const [tool, mappings] of Object.entries(payload.mitmAlias || {})) {
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('mitmAlias', ?, ?)`, [tool, stringifyJson(mappings || {})]);
-    }
-    for (const [provider, models] of Object.entries(payload.pricing || {})) {
-      db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('pricing', ?, ?)`, [provider, stringifyJson(models || {})]);
-    }
-    // Restore from the allow-list: a model absent from it is disabled by
-    // default. Backups written before enabledModels existed carry no choice,
-    // so they leave every model enabled.
-    if (payload.enabledModels !== undefined) {
-      if (!payload.enabledModels || typeof payload.enabledModels !== "object" || Array.isArray(payload.enabledModels)) {
-        throw new Error("enabledModels must be an object");
-      }
-      const enabled = payload.enabledModels;
-      for (const [key, ids] of Object.entries(enabled)) {
-        if (!Array.isArray(ids)) throw new Error(`enabledModels ${key}: expected an array`);
-      }
-      const customModels = [];
-      for (const r of db.all(`SELECT value FROM kv WHERE scope = 'customModels'`)) customModels.push(parseJson(r.value, {}));
-      const keys = new Set([
-        ...Object.keys(enabled),
-        ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
-        ...customModels.map(m => m.providerAlias),
-      ]);
-      for (const key of keys) {
-        const on = new Set(enabled[key] || []);
-        const off = knownModelIds(key, customModels).filter(id => !on.has(id));
-        if (off.length) {
-          db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('disabledModels', ?, ?)`, [key, stringifyJson(off)]);
-        }
-      }
-    }
+    upsertPayload(db, payload);
   });
 
+  return await exportDb();
+}
+
+// Merge remote config into local DB without wiping local-only records.
+export async function mergeDb(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new Error("Invalid database payload");
+  }
+  const db = await getAdapter();
+  db.transaction(() => { upsertPayload(db, payload); });
   return await exportDb();
 }
 

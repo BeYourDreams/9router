@@ -77,13 +77,15 @@ const DEFAULT_SETTINGS = {
   pxpipeTimeoutMs: 15000,
   // Per-provider user header overrides applied at dispatch: { [providerId]: { headers: {..} } }
   providerOverrides: {},
-  // GitHub Gist auto-sync (backup config)
-  gistSyncEnabled: false,
+  // GitHub Gist sync
+  gistSyncAutoUploadEnabled: false,
+  gistSyncAutoDownloadEnabled: false,
   gistSyncToken: "",
   gistSyncId: "",
   gistSyncFilename: "9router-config.json",
   gistSyncIntervalMinutes: 10,
-  gistSyncLastAt: "",
+  gistSyncLastUploadAt: "",
+  gistSyncLastDownloadAt: "",
   gistSyncLastError: "",
   gistSyncPassword: "",
 };
@@ -123,6 +125,10 @@ async function readRaw() {
 // Merge raw settings with defaults; backward-compat for missing keys
 export function mergeWithDefaults(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+  // ponytail: compat — legacy single-toggle maps to auto-upload only.
+  if (raw && raw.gistSyncEnabled === true && raw.gistSyncAutoUploadEnabled === undefined) {
+    merged.gistSyncAutoUploadEnabled = true;
+  }
   for (const [key, defVal] of Object.entries(DEFAULT_SETTINGS)) {
     if (merged[key] === undefined) {
       if (

@@ -28,7 +28,7 @@ export default function ProfilePage() {
   const [dbStatus, setDbStatus] = useState({ type: "", message: "" });
   const [dbAuth, setDbAuth] = useState({ open: false, mode: "", password: "" });
   const pendingImportRef = useRef(null);
-  const [gist, setGist] = useState({ enabled: false, token: "", tokenSet: false, password: "", passwordSet: false, filename: "", intervalMinutes: 10, gistId: "" });
+  const [gist, setGist] = useState({ autoUpload: false, autoDownload: false, token: "", tokenSet: false, password: "", passwordSet: false, filename: "", intervalMinutes: 10, gistId: "" });
   const [gistStatus, setGistStatus] = useState({ type: "", message: "" });
   const [gistLoading, setGistLoading] = useState(false);
   const [gistRestoreOpen, setGistRestoreOpen] = useState(false);
@@ -135,7 +135,8 @@ export default function ProfilePage() {
       if (!res.ok) return;
       const d = await res.json();
       setGist({
-        enabled: d.gistSyncEnabled === true,
+        autoUpload: d.gistSyncAutoUploadEnabled === true,
+        autoDownload: d.gistSyncAutoDownloadEnabled === true,
         token: "",
         tokenSet: d.gistSyncTokenSet === true,
         password: "",
@@ -145,7 +146,12 @@ export default function ProfilePage() {
         gistId: d.gistSyncId || "",
       });
       if (d.gistSyncLastError) setGistStatus({ type: "error", message: d.gistSyncLastError });
-      else if (d.gistSyncLastAt) setGistStatus({ type: "success", message: "Last sync " + new Date(d.gistSyncLastAt).toLocaleString() });
+      else {
+        const parts = [];
+        if (d.gistSyncLastUploadAt) parts.push("Upload " + new Date(d.gistSyncLastUploadAt).toLocaleString());
+        if (d.gistSyncLastDownloadAt) parts.push("Download " + new Date(d.gistSyncLastDownloadAt).toLocaleString());
+        if (parts.length) setGistStatus({ type: "success", message: parts.join(" · ") });
+      }
     } catch (err) {
       console.error("Failed to load gist settings:", err);
     }
@@ -820,7 +826,8 @@ const updateOutboundProxy = async (e) => {
     setGistStatus({ type: "", message: "" });
     try {
       const body = {
-        gistSyncEnabled: gist.enabled,
+        gistSyncAutoUploadEnabled: gist.autoUpload,
+        gistSyncAutoDownloadEnabled: gist.autoDownload,
         gistSyncFilename: gist.filename,
         gistSyncIntervalMinutes: Number(gist.intervalMinutes) || 10,
         gistSyncId: gist.gistId,
@@ -860,6 +867,23 @@ const updateOutboundProxy = async (e) => {
     }
   };
 
+  const runGistMerge = async () => {
+    setGistLoading(true);
+    setGistStatus({ type: "", message: "" });
+    try {
+      const res = await fetch("/api/settings/gist-sync/merge", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to merge from gist");
+      await reloadSettings();
+      await loadGist();
+      setGistStatus({ type: "success", message: data.skipped ? "Already up to date (" + data.file + ")" : "Merged from gist (" + data.file + ")" });
+    } catch (err) {
+      setGistStatus({ type: "error", message: err.message || "Failed to merge from gist" });
+    } finally {
+      setGistLoading(false);
+    }
+  };
+
   const runGistRestore = async () => {
     setGistRestoreOpen(false);
     setGistLoading(true);
@@ -869,6 +893,7 @@ const updateOutboundProxy = async (e) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to restore from gist");
       await reloadSettings();
+      await loadGist();
       setGistStatus({ type: "success", message: "Restored from gist (" + data.file + ")" });
     } catch (err) {
       setGistStatus({ type: "error", message: err.message || "Failed to restore from gist" });
@@ -986,18 +1011,27 @@ const observabilityEnabled = settings.enableObservability === true;
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-semibold">Gist Backup</h3>
-              <p className="text-xs sm:text-sm text-text-muted">Push the config database to a secret GitHub gist</p>
+              <p className="text-xs sm:text-sm text-text-muted">Sync config database via a secret GitHub gist</p>
             </div>
           </div>
           <div className="flex flex-col gap-4">
             <div className="flex items-start sm:items-center justify-between gap-4">
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm sm:text-base">Auto sync</p>
+                <p className="font-medium text-sm sm:text-base">自动上传配置</p>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  Uploads the whole database (API keys and OAuth tokens included). Use a token scoped to gists only.
+                  Periodically upload local config to gist (API keys and OAuth tokens included). Use a token scoped to gists only.
                 </p>
               </div>
-              <Toggle checked={gist.enabled} onChange={() => setGist((p) => ({ ...p, enabled: !p.enabled }))} disabled={gistLoading} />
+              <Toggle checked={gist.autoUpload} onChange={() => setGist((p) => ({ ...p, autoUpload: !p.autoUpload }))} disabled={gistLoading} />
+            </div>
+            <div className="flex items-start sm:items-center justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">自动下载合并配置</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Periodically download remote gist config and merge into local (upsert, keeps local-only records).
+                </p>
+              </div>
+              <Toggle checked={gist.autoDownload} onChange={() => setGist((p) => ({ ...p, autoDownload: !p.autoDownload }))} disabled={gistLoading} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-border/50">
               <div className="flex flex-col gap-2">
@@ -1040,7 +1074,8 @@ const observabilityEnabled = settings.enableObservability === true;
             )}
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="primary" icon="save" onClick={saveGist} loading={gistLoading} className="w-full sm:w-auto">Save</Button>
-              <Button variant="secondary" icon="sync" onClick={runGistSync} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Sync now</Button>
+              <Button variant="secondary" icon="cloud_upload" onClick={runGistSync} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Upload now</Button>
+              <Button variant="secondary" icon="cloud_download" onClick={runGistMerge} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Download merge now</Button>
               <Button variant="outline" icon="upload" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Restore from gist</Button>
             </div>
           </div>
