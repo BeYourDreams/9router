@@ -49,6 +49,10 @@ export async function PATCH(request) {
     if (body.gistSyncIntervalMinutes !== undefined) {
       updates.gistSyncIntervalMinutes = normalizeGistIntervalMinutes(body.gistSyncIntervalMinutes);
     }
+    // 二选一: auto-upload and auto-download are mutually exclusive — enabling one
+    // turns the other off, so a tick never imports the config it just uploaded.
+    if (updates.gistSyncAutoUploadEnabled === true) updates.gistSyncAutoDownloadEnabled = false;
+    else if (updates.gistSyncAutoDownloadEnabled === true) updates.gistSyncAutoUploadEnabled = false;
     const next = await updateSettings(updates);
     return NextResponse.json({
       ok: true,

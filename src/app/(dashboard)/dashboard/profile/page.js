@@ -867,23 +867,6 @@ const updateOutboundProxy = async (e) => {
     }
   };
 
-  const runGistMerge = async () => {
-    setGistLoading(true);
-    setGistStatus({ type: "", message: "" });
-    try {
-      const res = await fetch("/api/settings/gist-sync/merge", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to merge from gist");
-      await reloadSettings();
-      await loadGist();
-      setGistStatus({ type: "success", message: data.skipped ? "Already up to date (" + data.file + ")" : "Merged from gist (" + data.file + ")" });
-    } catch (err) {
-      setGistStatus({ type: "error", message: err.message || "Failed to merge from gist" });
-    } finally {
-      setGistLoading(false);
-    }
-  };
-
   const runGistRestore = async () => {
     setGistRestoreOpen(false);
     setGistLoading(true);
@@ -891,12 +874,12 @@ const updateOutboundProxy = async (e) => {
     try {
       const res = await fetch("/api/settings/gist-sync/restore", { method: "POST" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to restore from gist");
+      if (!res.ok) throw new Error(data.error || "Failed to import from gist");
       await reloadSettings();
       await loadGist();
-      setGistStatus({ type: "success", message: "Restored from gist (" + data.file + ")" });
+      setGistStatus({ type: "success", message: data.skipped ? "Already up to date (" + data.file + ")" : "Imported from gist (" + data.file + ")" });
     } catch (err) {
-      setGistStatus({ type: "error", message: err.message || "Failed to restore from gist" });
+      setGistStatus({ type: "error", message: err.message || "Failed to import from gist" });
     } finally {
       setGistLoading(false);
     }
@@ -1022,16 +1005,16 @@ const observabilityEnabled = settings.enableObservability === true;
                   Periodically upload local config to gist (API keys and OAuth tokens included). Use a token scoped to gists only.
                 </p>
               </div>
-              <Toggle checked={gist.autoUpload} onChange={() => setGist((p) => ({ ...p, autoUpload: !p.autoUpload }))} disabled={gistLoading} />
+              <Toggle checked={gist.autoUpload} onChange={() => setGist((p) => ({ ...p, autoUpload: !p.autoUpload, autoDownload: false }))} disabled={gistLoading} />
             </div>
             <div className="flex items-start sm:items-center justify-between gap-4">
               <div className="flex-1 min-w-0">
-                <p className="font-medium text-sm sm:text-base">自动下载合并配置</p>
+                <p className="font-medium text-sm sm:text-base">自动下载导入配置</p>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  Periodically download remote gist config and merge into local (upsert, keeps local-only records).
+                  Periodically download remote gist config and import it, replacing the local config. Mutually exclusive with auto-upload.
                 </p>
               </div>
-              <Toggle checked={gist.autoDownload} onChange={() => setGist((p) => ({ ...p, autoDownload: !p.autoDownload }))} disabled={gistLoading} />
+              <Toggle checked={gist.autoDownload} onChange={() => setGist((p) => ({ ...p, autoDownload: !p.autoDownload, autoUpload: false }))} disabled={gistLoading} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-border/50">
               <div className="flex flex-col gap-2">
@@ -1075,8 +1058,7 @@ const observabilityEnabled = settings.enableObservability === true;
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="primary" icon="save" onClick={saveGist} loading={gistLoading} className="w-full sm:w-auto">Save</Button>
               <Button variant="secondary" icon="cloud_upload" onClick={runGistSync} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Upload now</Button>
-              <Button variant="secondary" icon="cloud_download" onClick={runGistMerge} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Download merge now</Button>
-              <Button variant="outline" icon="upload" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Restore from gist</Button>
+              <Button variant="secondary" icon="cloud_download" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Import now</Button>
             </div>
           </div>
         </Card>
@@ -1969,9 +1951,9 @@ const observabilityEnabled = settings.enableObservability === true;
         isOpen={gistRestoreOpen}
         onClose={() => setGistRestoreOpen(false)}
         onConfirm={runGistRestore}
-        title="Restore from gist"
+        title="Import from gist"
         message="This replaces the local database with the gist copy. Anything added since the last sync will be lost."
-        confirmText="Restore"
+        confirmText="Import"
         cancelText="Cancel"
         variant="danger"
       />

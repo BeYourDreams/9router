@@ -245,16 +245,6 @@ export async function importDb(payload) {
   return await exportDb();
 }
 
-// Merge remote config into local DB without wiping local-only records.
-export async function mergeDb(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new Error("Invalid database payload");
-  }
-  const db = await getAdapter();
-  db.transaction(() => { upsertPayload(db, payload); });
-  return await exportDb();
-}
-
 // Eager init helper (optional)
 export async function initDb() {
   await getAdapter();
