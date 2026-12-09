@@ -229,6 +229,29 @@ describe("server unit & integration tests", () => {
     assert.equal(respBody.top_p, 0.9);
   });
 
+  it("drops replayed reasoning_details on every role before forwarding", () => {
+    const model = "iceman-free";
+    const messages = [
+      { role: "system", content: "be terse", reasoning_details: [{ text: "sys" }] },
+      { role: "user", content: "hi", reasoning_details: [{ text: "user" }] },
+      {
+        role: "assistant",
+        content: "hello",
+        reasoning_content: "kept for DeepSeek continuity",
+        reasoning_details: [{ text: "assistant" }],
+      },
+      { role: "tool", tool_call_id: "c1", content: "ok", reasoning_details: [{ text: "tool" }] },
+    ];
+
+    const chat = buildUpstreamPayload({ model, messages }, model, false, "core").upstreamBody;
+    assert.equal(chat.messages.some((m) => "reasoning_details" in m), false);
+    assert.equal(chat.messages[2].reasoning_content, "kept for DeepSeek continuity");
+    assert.equal(messages[1].reasoning_details.length, 1, "client payload must not be mutated");
+
+    const responses = buildUpstreamPayload({ model, messages }, model, true, "core").upstreamBody;
+    assert.equal(responses.input.some((m) => "reasoning_details" in m), false);
+  });
+
   it("adds the harness <env> block the gateway requires, in both lanes", () => {
     // Measured live 2026-10-25: a system prompt without `<env>` + a
     // `Working directory:` line is answered with `429 FreeUsageLimitError` —
