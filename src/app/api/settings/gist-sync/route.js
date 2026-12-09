@@ -13,13 +13,15 @@ export async function GET() {
     const s = await getSettings();
     const token = String(s.gistSyncToken || "");
     return NextResponse.json({
-      gistSyncEnabled: s.gistSyncEnabled === true,
+      gistSyncAutoUploadEnabled: s.gistSyncAutoUploadEnabled === true,
+      gistSyncAutoDownloadEnabled: s.gistSyncAutoDownloadEnabled === true,
       gistSyncTokenSet: Boolean(token.trim()),
       gistSyncTokenMasked: token ? token.slice(0, 4) + "..." + token.slice(-4) : "",
       gistSyncId: s.gistSyncId || "",
       gistSyncFilename: s.gistSyncFilename || "9router-config.json",
       gistSyncIntervalMinutes: normalizeGistIntervalMinutes(s.gistSyncIntervalMinutes),
-      gistSyncLastAt: s.gistSyncLastAt || "",
+      gistSyncLastUploadAt: s.gistSyncLastUploadAt || "",
+      gistSyncLastDownloadAt: s.gistSyncLastDownloadAt || "",
       gistSyncLastError: s.gistSyncLastError || "",
       gistSyncPasswordSet: Boolean(String(s.gistSyncPassword || "").trim()),
     });
@@ -32,7 +34,12 @@ export async function PATCH(request) {
   try {
     const body = await request.json().catch(() => ({}));
     const updates = {};
-    if (typeof body.gistSyncEnabled === "boolean") updates.gistSyncEnabled = body.gistSyncEnabled;
+    if (typeof body.gistSyncAutoUploadEnabled === "boolean") updates.gistSyncAutoUploadEnabled = body.gistSyncAutoUploadEnabled;
+    if (typeof body.gistSyncAutoDownloadEnabled === "boolean") updates.gistSyncAutoDownloadEnabled = body.gistSyncAutoDownloadEnabled;
+    // compat: old client
+    if (typeof body.gistSyncEnabled === "boolean" && body.gistSyncAutoUploadEnabled === undefined) {
+      updates.gistSyncAutoUploadEnabled = body.gistSyncEnabled;
+    }
     if (typeof body.gistSyncToken === "string") updates.gistSyncToken = body.gistSyncToken.trim();
     if (typeof body.gistSyncPassword === "string") updates.gistSyncPassword = body.gistSyncPassword;
     if (typeof body.gistSyncId === "string") updates.gistSyncId = body.gistSyncId.trim();
@@ -43,7 +50,11 @@ export async function PATCH(request) {
       updates.gistSyncIntervalMinutes = normalizeGistIntervalMinutes(body.gistSyncIntervalMinutes);
     }
     const next = await updateSettings(updates);
-    return NextResponse.json({ ok: true, gistSyncEnabled: next.gistSyncEnabled === true });
+    return NextResponse.json({
+      ok: true,
+      gistSyncAutoUploadEnabled: next.gistSyncAutoUploadEnabled === true,
+      gistSyncAutoDownloadEnabled: next.gistSyncAutoDownloadEnabled === true,
+    });
   } catch (error) {
     return NextResponse.json({ error: error?.message || "Failed" }, { status: 500 });
   }
