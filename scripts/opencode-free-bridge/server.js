@@ -1365,8 +1365,12 @@ function extractSystemInstructions(messages = [], explicitInstructions = "", pla
 
 function transformChatMessages(messages = [], originalToAlias = null, placeholderNote = "") {
   const out = [];
-  for (const m of Array.isArray(messages) ? messages : []) {
-    if (!m) continue;
+  for (const original of Array.isArray(messages) ? messages : []) {
+    if (!original) continue;
+    // The gateway 400s on replayed reasoning_details in any message ("cannot
+    // preserve this message field across protocols"), including user/tool turns.
+    const m = { ...original };
+    delete m.reasoning_details;
     if (
       originalToAlias &&
       originalToAlias.size > 0 &&
