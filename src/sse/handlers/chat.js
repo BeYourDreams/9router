@@ -394,9 +394,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       },
       onCredentialsInvalid: async (err) => {
         const reason = typeof err?.code === "string" ? err.code : (err?.error || "invalid_grant");
+        // ponytail: nous stays enabled per user request; show red error instead of disabling.
         await updateProviderConnection(credentials.connectionId, {
           testStatus: "expired",
-          isActive: false,
+          isActive: provider === "nous" ? credentials.isActive !== false : false,
           lastError: `[${provider}] refresh token invalid/expired (${reason}); re-authentication required`,
           errorCode: 401,
           lastErrorAt: new Date().toISOString(),

@@ -332,6 +332,21 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
+
+  // ponytail: nous is flaky; keep enabled/selectable, record error for red UI text (no lock/disable).
+  if (resolveProviderId(provider) === "nous") {
+    await updateProviderConnection(connectionId, {
+      testStatus: "error",
+      lastError: reason,
+      errorCode: status,
+      lastErrorAt: new Date().toISOString(),
+      backoffLevel: 0,
+    });
+    log.warn("AUTH", `${conn?.displayName || conn?.name || conn?.email || connectionId.slice(0, 8)} nous error (not locked) [${status}]`);
+    if (provider && status && reason) console.error(`❌ ${provider} [${status}]: ${reason}`);
+    return { shouldFallback: true, cooldownMs: 0 };
+  }
+
   const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
 
   await updateProviderConnection(connectionId, {
