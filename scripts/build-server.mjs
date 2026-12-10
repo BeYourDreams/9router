@@ -13,8 +13,7 @@
 // only raise by editing this file:
 //   NINEROUTER_BUILD_HEAP_MB   per-process V8 heap cap (default: auto, see below)
 //   NINEROUTER_BUILD_JOBS      parallelism/worker cap (default: all physical cores,
-//                              also capped by free RAM at ~4GB/job to avoid thrash)
-//   NINEROUTER_BUILD_MEM=0     lift everything (raw `next build` behaviour)
+//                              also capped by free RAM to avoid paging)
 //
 // `node <next-cli>` (scripts/spawn.mjs) instead of `npx next` for the same
 // reason every other child here is shell-free — see that file's header.
@@ -30,10 +29,9 @@ import { copyStandaloneAssets } from "./copy-standalone-assets.mjs";
 
 const HEAP_CAP_MB = 8192;
 const HEAP_FLOOR_MB = 1024;
-// Memory is the failure mode (an OOM kill loses the build); CPU is only a
-// preference. By default the build uses ALL physical cores and caps jobs to
-// available free RAM (~4GB/job) to avoid thrash; set NINEROUTER_BUILD_JOBS to
-// override, or NINEROUTER_BUILD_MEM=0 to lift every cap.
+// Memory is the failure mode (paging/OOM kills the build); CPU is secondary.
+// Defaults reserve headroom for Turbopack/OS/resident apps to avoid paging; set
+// NINEROUTER_BUILD_HEAP_MB / NINEROUTER_BUILD_JOBS to override.
 
 function getPhysicalCoreCount(logicalCount) {
   try {
@@ -43,25 +41,26 @@ function getPhysicalCoreCount(logicalCount) {
         { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }
       ).toString().trim();
       const n = Number.parseInt(out, 10);
-      if (Number.isFinite(n) && n > 0) return n;
+      if (Number.isFinite(n) && n > 0) return Math.min(n, logicalCount);
     } else {
       try {
         const out = execSync("getconf _NPROCESSORS_ONLN 2>/dev/null || nproc", { stdio: ["ignore","pipe","ignore"], timeout: 3000 }).toString().trim();
         const n = Number.parseInt(out, 10);
-        if (Number.isFinite(n) && n > 0) return n;
+        if (Number.isFinite(n) && n > 0) return Math.min(n, logicalCount);
       } catch {}
     }
   } catch {}
   return logicalCount;
 }
 
-/** Caps for the build child env, or null when disabled. Pure — unit-tested. */
+/** Caps for the build child env. Pure — unit-tested. */
 export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCount = cpus().length, freeMemBytes = freemem()) {
-  if (env.NINEROUTER_BUILD_MEM === "0") return null;
   const heapFromEnv = Number.parseInt(env.NINEROUTER_BUILD_HEAP_MB, 10);
   const jobsFromEnv = Number.parseInt(env.NINEROUTER_BUILD_JOBS, 10);
   const totalBudgetMb = Math.floor(memoryBytes / 1024 / 1024 * 0.4);
-  const freeBudgetMb = Math.floor(freeMemBytes / 1024 / 1024 * 0.5);
+  const freeMb = Math.floor(freeMemBytes / 1024 / 1024);
+  // Keep headroom for Turbopack/OS/resident apps; paging costs more than a smaller heap.
+  const freeBudgetMb = Math.max(0, Math.floor(freeMb * 0.45) - 1536);
   const heapMb = Number.isFinite(heapFromEnv) && heapFromEnv > 0
     ? heapFromEnv
     : Math.max(HEAP_FLOOR_MB, Math.min(HEAP_CAP_MB, totalBudgetMb, freeBudgetMb));
@@ -70,7 +69,8 @@ export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCou
     jobs = jobsFromEnv;
   } else {
     const physicalCores = getPhysicalCoreCount(coreCount);
-    const memJobs = Math.max(1, Math.floor(freeMemBytes / (4 * 1024 ** 3)));
+    // ~4GB/job plus 1.5GB reserve; prefer no paging over parallelism.
+    const memJobs = Math.max(1, Math.floor((freeMemBytes - 1.5 * 1024 ** 3) / (4 * 1024 ** 3)));
     jobs = Math.max(1, Math.min(physicalCores, memJobs));
   }
   return { heapMb, jobs };
@@ -90,7 +90,7 @@ if (isMain) {
     env.UV_THREADPOOL_SIZE = String(limits.jobs);
     env.NEXT_WEBPACK_PARALLELISM = process.env.NEXT_WEBPACK_PARALLELISM || String(limits.jobs);
     env.RUST_MIN_STACK = process.env.RUST_MIN_STACK || "16777216";
-    console.log(`[build] capped: heap ${limits.heapMb}MB, ${limits.jobs} jobs (NINEROUTER_BUILD_MEM=0 lifts this)`);
+console.log(`[build] capped: heap ${limits.heapMb}MB, ${limits.jobs} jobs (set NINEROUTER_BUILD_HEAP_MB/JOBS to override)`);
   }
 
   console.log(`[build] next build → ${env.NEXT_DIST_DIR}${passthrough.length ? " " + passthrough.join(" ") : ""}`);
