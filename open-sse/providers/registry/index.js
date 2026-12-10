@@ -166,6 +166,7 @@ import p170 from "./deeprelay.js";
 import p171 from "./qwencloud.js";
 import p172 from "./deepai.js";
 import p173 from "./amd.js";
+import p174 from "./desearch.js";
 export default [
   p0,
   p1,
@@ -331,4 +332,5 @@ export default [
   p171,
   p172,
   p173,
+  p174,
 ];

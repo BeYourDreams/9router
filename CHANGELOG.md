@@ -1,4 +1,27 @@
-# v0.5.128 (2026-12-06)
+# v0.5.131 (2026-12-09)
+
+## Features
+- **Claude**: ride the Claude Code TLS wire to first-party Anthropic — replay the captured ClientHello and handshake through wreq-js and write request headers in Claude Code's order and casing, falling back to the native path while wreq-js loads or when a TLS-inspecting proxy makes the handshake fail; bump wreq-js to 3.3.0 and reinstall a runtime copy below the declared floor instead of importing it.
+- **xAI**: add Grok speech synthesis and file transcription.
+- **Search**: add the Desearch web search provider.
+
+## Fixes
+- **Claude**: keep signed thinking across turns and signature format changes — recognise the CAIS/CAQS envelope, stop dropping signed-but-textless blocks Anthropic accepts, remember signatures issued through the gateway so a future format replays without a code change, keep signed thinking server-side for clients that only receive reasoning text, and resend once without restored blocks when Anthropic rejects them.
+- **OpenDesign Go**: lift the chat-lane reasoning alias so `delta.reasoning` reaches OpenAI-shaped clients as thinking, matching the Responses lane.
+- **Codex**: strip the unsupported `uniqueItems` tool schema keyword on dispatch; return image token usage in JSON, the final streaming done event and binary response headers.
+- **Muse Web**: seed `__Host-` cookies host-only so Chrome stops rejecting the whole `addCookies()` batch with "Invalid cookie fields".
+- **Mistral**: route Vibe-scoped keys through `metadata.call_source = "vibe_code"` so requests bill against `vibe_budget` instead of failing with HTTP 402 once `api_budget` is exhausted.
+- **Tailscale**: probe the daemon with `execFileSync` so pgrep no longer matches its own `/bin/sh` wrapper on dash systems, restoring Enable and the watchdog.
+- **TTS**: fall back to `ttsConfig.models` and forward the body voice for config-driven providers such as Fish Audio, and clear the unavailable account state after a successful speech request.
+- **STT**: use the Gemini Live `BidiGenerateContent` wire protocol for audio uploads — stream PCM as `realtimeInput.audio`, wait for the `setupComplete` ack, close with `audioStreamEnd`, and register `gemini-3.5-transcribe-live` with TEXT response modality.
+- **HuggingFace**: send fal's own JSON through the Inference Providers router for `fal-ai` paths while self-hosted endpoints keep the legacy `{ inputs }` payload and binary reply.
+- **Kiro**: send `TokenType` in catalog refresh for API-key and external-IdP credentials so the live catalog populates instead of falling back to the static one.
+- **Capabilities**: GLM-5.4 accepts image, video and document input; honor the capabilities a user declares for a custom model by reading the `customModels` kv scope server-side and applying only explicit booleans.
+- **Models**: show registered custom models in typed pickers by filtering the catalog and registrations by the requested kind before deduplicating.
+- **Fallback**: back off on provider quota wording the rules table missed — `rate_limit_exceeded`, tokens/requests per minute and "exceeded your current quota" now lock the model and skip the throttled member instead of retrying it for the whole quota window.
+- **Proxy**: cap keep-alive and replay stale sockets on the proxy dispatcher.
+
+# v0.5.128 (2026-12-05)
 
 ## Features
 - **GitHub Gist config backup (配置自动同步)**: `src/lib/gistSync.js` pushes `exportDb()` to a secret gist (created on the first run, patched afterwards) and the profile page gains a *Gist Backup* card — token, file name, interval, gist id, *Sync now* and *Restore from gist*. The scheduler ticks once a minute but only uploads when `gistSyncEnabled` is on, a token is set and the interval (clamped to 1–1440 min, default 10) has elapsed; a failed attempt stamps `gistSyncLastAt` as well, so a dead token retries on the interval instead of every tick, and each request carries a 30s timeout so an unreachable proxy cannot park the queue. The uploaded copy strips `settings.gistSyncToken` — a backup must never carry the credential that writes it — the API only ever returns it masked, and a restore keeps the local token/id after `importDb`. It starts from `src/instrumentation.js` so it does not depend on the first dashboard render. Covered by `tests/unit/gist-sync.test.js`.
