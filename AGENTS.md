@@ -72,9 +72,7 @@ was removed for this reason) cannot carry the flag into their own env.
   So a stale build + a live 20128 is an error message pointing at `--sandbox`, never a silent kill.
 - The script exits with an error if `<distDir>/standalone/custom-server.js` is missing or assets are incomplete
 - Always `npm run build` (or `npm run build -- --sandbox`) before serving after code changes
-- `npm run build` is capped: heap ≈40% of total RAM but ≤50% of free RAM (1–8GB), jobs = all physical cores capped by
-  free RAM (~4GB/job, avoids thrash). `NINEROUTER_BUILD_HEAP_MB` /
-  `NINEROUTER_BUILD_JOBS` / `NINEROUTER_BUILD_MEM=0` tune it; explicit jobs override the RAM cap.
+- `npm run build` is capped to avoid paging: heap ≤40% total and ≤(45% free − 1.5GB) (1–8GB), jobs ≤ physical cores and ≤(free−1.5GB)/4GB. `NINEROUTER_BUILD_HEAP_MB` / `NINEROUTER_BUILD_JOBS` override.
 
 
 <!-- BEGIN:nextjs-agent-rules -->
