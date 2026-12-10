@@ -15,6 +15,7 @@ import { updateProviderCredentials, checkAndRefreshToken } from "../services/tok
 
 const NO_AUTH_VIDEO_PROVIDERS = new Set(["veoaifree-web"]);
 import * as log from "../utils/logger.js";
+import { paceModelRequest } from "open-sse/services/requestPace.js";
 
 // Video generation is xAI-only today; requests without a provider prefix
 // (bare model id, or multipart bodies we deliberately don't parse) land here.
@@ -139,6 +140,8 @@ export async function handleVideoCreate(request, action) {
 
   // noAuth providers — executor-driven generation, no credential needed
   if (NO_AUTH_VIDEO_PROVIDERS.has(provider)) {
+    const paceSettings = await getSettings();
+    await paceModelRequest(paceSettings, { log });
     const result = await handleVideoProxyCore({
       provider,
       action,
@@ -173,6 +176,8 @@ export async function handleVideoCreate(request, action) {
     }
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+    const paceSettings = await getSettings();
+    await paceModelRequest(paceSettings, { log });
 
     const result = await handleVideoProxyCore({
       provider,
