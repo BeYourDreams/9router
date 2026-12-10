@@ -390,8 +390,6 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   const executor = getExecutor(provider);
-  trackPendingRequest(model, provider, connectionId, true);
-  appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
 
   const msgCount = translatedBody.messages?.length || translatedBody.input?.length || translatedBody.contents?.length || translatedBody.request?.contents?.length || 0;
   log?.debug?.("REQUEST", `${provider.toUpperCase()} | ${model} | ${msgCount} msgs`);
@@ -404,6 +402,19 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     onError: () => trackPendingRequest(model, provider, connectionId, false),
     log, provider, model, reqTag
   });
+
+  // Global pacing queue: one model request starts per interval (avoids TPM bursts).
+  // Runs before PENDING/active tracking so queued waits are visible and logs reflect actual start.
+  if (requestPaceEnabled) {
+    try {
+      await acquireRequestPace({ intervalMs: Number(requestPaceSeconds) * 1000, signal: streamController.signal, log });
+    } catch (error) {
+      if (error?.name === "AbortError") return createErrorResult(499, "Request aborted");
+      throw error;
+    }
+  }
+  trackPendingRequest(model, provider, connectionId, true);
+  appendRequestLog({ model, provider, connectionId, status: "PENDING" }).catch(() => { });
 
   const proxyOptions = {
     connectionProxyEnabled: credentials?.providerSpecificData?.connectionProxyEnabled === true,
@@ -475,11 +486,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       provider,
       connectionId,
     };
-    // Global pacing queue (opt-in): one model request starts per interval, across
-    // every provider/account/combo member. Abort-aware, so a disconnect frees the slot.
-    if (requestPaceEnabled) {
-      await acquireRequestPace({ intervalMs: Number(requestPaceSeconds) * 1000, signal: streamController.signal, log });
-    }
+    // pacing handled before request start (above)
     const result = await throttledExecute(executor, execArgs);
     providerResponse = result.response;
     providerUrl = result.url;

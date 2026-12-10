@@ -15,6 +15,7 @@ import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import * as log from "../utils/logger.js";
 import { checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { saveRequestUsage } from "@/lib/usageDb.js";
+import { paceModelRequest } from "open-sse/services/requestPace.js";
 
 /**
  * Handle System One (Jev) decision requests for the Next.js server.
@@ -131,6 +132,7 @@ export async function handleSystemone(request) {
     log.info("AUTH", `\x1b[32mUsing ${provider} account: ${credentials.connectionName}\x1b[0m`);
 
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
+    await paceModelRequest(settings, { log });
 
     const result = await handleSystemoneCore({
       body,

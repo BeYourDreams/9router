@@ -50,7 +50,8 @@ export async function acquireRequestPace({ intervalMs, signal, log } = {}) {
       wait = 0;
     }
     if (wait > 0) {
-      log?.debug?.("PACE", "queued " + Math.round(wait) + "ms (interval " + interval + "ms)");
+      const ms = Math.round(wait);
+      (log?.info || log?.debug || console.log)("PACE", "queued " + ms + "ms (interval " + interval + "ms)");
       await sleep(wait, signal);
     }
     state.lastStart = Date.now();
@@ -66,4 +67,11 @@ export async function acquireRequestPace({ intervalMs, signal, log } = {}) {
 export function resetRequestPace() {
   state.chain = Promise.resolve();
   state.lastStart = 0;
+}
+
+
+/** Convenience for handlers: pace using a settings-shaped object. */
+export async function paceModelRequest(settings, { signal, log } = {}) {
+  if (settings?.requestPaceEnabled !== true) return 0;
+  return acquireRequestPace({ intervalMs: Number(settings?.requestPaceSeconds) * 1000, signal, log });
 }
