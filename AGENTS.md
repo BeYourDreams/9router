@@ -42,7 +42,7 @@
    (A plain `.next` build is only for an actual release, and only when nothing is
    running on 20128.)
 
-2. **Verify before you report done.** A green unit test file is not verification — exercise the changed path against the running 20127 server (`curl` the API, or log in at `http://localhost:20127/dashboard`) and show the real result.
+2. **Verify before you report done.** A green unit test file is not verification — exercise the changed path against the running 20127 server (`curl` the API, or log in at `http://localhost:20127/dashboard`) and show the real result. **After verification, stop the 20127 sandbox process unless the user explicitly asked to keep it running.**
 
 3. **`npm run build -- --sandbox` must succeed before the work is finished** (plus
    `node scripts/start-server.mjs --sandbox --port 20127` when the change touches the
