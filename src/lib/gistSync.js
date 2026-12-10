@@ -138,15 +138,16 @@ export function isEncryptedBackup(text) {
 }
 
 // Shared lock: scheduler tick and manual sync-now must not race into two POSTs.
-let inFlight = null;
-let lastDownloadHash = "";
+// globalThis: instrumentation + bootstrap may load this module under different specifiers.
+const g = globalThis;
+if (g.__gistSyncLastHash === undefined) g.__gistSyncLastHash = "";
 
 export function syncConfigToGist(opts = {}) {
-  if (inFlight) return inFlight;
+  if (globalThis.__gistSyncInFlight) return globalThis.__gistSyncInFlight;
   const p = syncConfigToGistUnlocked(opts);
-  inFlight = p;
+  globalThis.__gistSyncInFlight = p;
   // ponytail: cleanup-only branch; caller owns the rejection.
-  void p.finally(() => { if (inFlight === p) inFlight = null; }).catch(() => {});
+  void p.finally(() => { if (globalThis.__gistSyncInFlight === p) globalThis.__gistSyncInFlight = null; }).catch(() => {});
   return p;
 }
 
@@ -173,7 +174,7 @@ async function syncConfigToGistUnlocked(opts = {}) {
     const file = remote?.files?.[filename];
     if (file && !file.truncated && file.content === contentStr) {
       await updateSettings({ gistSyncLastUploadAt: new Date().toISOString(), gistSyncLastError: "" });
-      lastDownloadHash = contentStr; // same content we would download
+      g.__gistSyncLastHash = contentStr; // same content we would download
       return { ok: true, skipped: true, gistId, htmlUrl: remote.html_url || "" };
     }
   }
@@ -214,7 +215,7 @@ async function syncConfigToGistUnlocked(opts = {}) {
       if (retry.ok) {
         const d = await retry.json().catch(() => ({}));
         await updateSettings({ gistSyncId: gistId, gistSyncLastUploadAt: new Date().toISOString(), gistSyncLastError: "" }).catch(() => {});
-        lastDownloadHash = contentStr;
+        g.__gistSyncLastHash = contentStr;
         return { ok: true, gistId, htmlUrl: d.html_url || remote?.html_url || "" };
       }
       const t2 = await retry.text().catch(() => "");
@@ -233,7 +234,7 @@ async function syncConfigToGistUnlocked(opts = {}) {
   } catch (err) {
     throw new Error("Gist " + newGistId + " created but failed to save locally: " + (err?.message || err));
   }
-  lastDownloadHash = contentStr;
+  g.__gistSyncLastHash = contentStr;
   return { ok: true, gistId: newGistId, htmlUrl: data.html_url || "" };
 }
 
@@ -275,13 +276,13 @@ export async function restoreConfigFromGist(opts = {}) {
   const settings = opts.settings || (await getSettings());
   const { payload, file, contentStr } = await readRemotePayload(settings);
   // Unchanged since the last download/upload: stamp the tick and skip the wipe.
-  if (contentStr === lastDownloadHash) {
+  if (contentStr === g.__gistSyncLastHash) {
     await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
     return { ok: true, skipped: true, file };
   }
   payload.settings = preserveLocalSyncSettings(payload, settings);
   await importDb(payload);
-  lastDownloadHash = contentStr;
+  g.__gistSyncLastHash = contentStr;
   await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
   try {
     applyOutboundProxyEnv(await getSettings());
@@ -292,10 +293,8 @@ export async function restoreConfigFromGist(opts = {}) {
 }
 
 // One 60s timer for the whole process.
-let timer = null;
-
 async function gistTick() {
-  if (inFlight) return inFlight;
+  if (globalThis.__gistSyncInFlight) return globalThis.__gistSyncInFlight;
   let settings;
   try {
     settings = await getSettings();
@@ -331,12 +330,12 @@ async function gistTick() {
 }
 
 export function startGistSyncScheduler() {
-  if (timer) return;
+  if (globalThis.__gistSyncTimer) return;
   console.log("[GistSync] scheduler started");
-  timer = setInterval(() => {
+  globalThis.__gistSyncTimer = setInterval(() => {
     gistTick().catch(() => {});
   }, TICK_MS);
-  if (timer.unref) timer.unref();
+  if (globalThis.__gistSyncTimer.unref) globalThis.__gistSyncTimer.unref();
   // First sync shortly after boot instead of after a full interval.
   const kickoff = setTimeout(() => gistTick().catch(() => {}), 5_000);
   if (kickoff.unref) kickoff.unref();
