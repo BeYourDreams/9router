@@ -236,6 +236,11 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
           finalResults.push(...(Array.isArray(converted) ? converted : [converted]));
         }
       }
+      // ponytail: flush (chunk==null) must reach the source translator even when step 1 yielded nothing (e.g. pivot gemini->openai->claude).
+      if (chunk == null && results.length === 0) {
+        const converted = fromOpenAI(null, state);
+        if (converted) finalResults.push(...(Array.isArray(converted) ? converted : [converted]));
+      }
       results = finalResults;
     }
   }
