@@ -148,25 +148,27 @@ import p146 from "./chatgpt-web.js";
 import p147 from "./veoaifree-web.js";
 import p151 from "./uc-web.js";
 import p152 from "./runcrate.js";
-import p153 from "./chatglm-web.js";
-import p154 from "./xiaomimimo-web.js";
-import p155 from "./nace.js";
-import p156 from "./qwen-web.js";
-import p157 from "./intern-web.js";
-import p158 from "./doubao-web.js";
-import p159 from "./xinghuo-web.js";
-import p160 from "./yuanbao-web.js";
+import p153 from "./nace.js";
+import p154 from "./sensenova-intl.js";
+import p155 from "./synthetic.js";
+import p156 from "./opendesign-go.js";
+import p157 from "./deeprelay.js";
+import p158 from "./qwencloud.js";
+import p159 from "./desearch.js";
+import p160 from "./google-ai-plan.js";
 import p161 from "./yiyan-web.js";
 import p162 from "./ling-web.js";
 import p165 from "./modelscope.js";
-import p167 from "./sensenova-intl.js";
-import p168 from "./synthetic.js";
-import p169 from "./opendesign-go.js";
-import p170 from "./deeprelay.js";
-import p171 from "./qwencloud.js";
+import p153w from "./chatglm-web.js";
+import p154w from "./xiaomimimo-web.js";
+import p156w from "./qwen-web.js";
+import p157w from "./intern-web.js";
+import p158w from "./doubao-web.js";
+import p159w from "./xinghuo-web.js";
+import p160w from "./yuanbao-web.js";
 import p172 from "./deepai.js";
 import p173 from "./amd.js";
-import p174 from "./desearch.js";
+
 export default [
   p0,
   p1,
@@ -321,16 +323,17 @@ export default [
   p158,
   p159,
   p160,
+  p153w,
+  p154w,
+  p156w,
+  p157w,
+  p158w,
+  p159w,
+  p160w,
   p161,
   p162,
   p163,
   p165,
-  p167,
-  p168,
-  p169,
-  p170,
-  p171,
   p172,
   p173,
-  p174,
 ];

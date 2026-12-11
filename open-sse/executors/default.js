@@ -385,7 +385,10 @@ export class DefaultExecutor extends BaseExecutor {
           expiresIn: result.expiresIn,
           providerSpecificData: result.providerSpecificData,
         };
-      }
+      },
+      // Console device grant is JSON, declared by oauth.refresh.encoding
+      "opencode-go": () => this.refreshFromGrant(credentials, proxyOptions),
+      "opencode-zen": () => this.refreshFromGrant(credentials, proxyOptions)
     };
 
     const refresher = refreshers[this.provider];
