@@ -445,4 +445,18 @@ describe("Nous Research provider", () => {
     expect(refreshed.apiKey).toBe("at_transient");
     expect(warn).toHaveBeenCalled();
   });
+
+  it("default executor preserves unrecoverable Nous refresh marker", async () => {
+    vi.resetModules();
+    global.fetch = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      error: "invalid_grant",
+      error_description: "revoked",
+    }), { status: 400 }));
+
+    const { DefaultExecutor } = await import("../../open-sse/executors/default.js");
+    const ex = new DefaultExecutor("nous", { baseUrl: "https://inference-api.nousresearch.com/v1/chat/completions" });
+    const out = await ex.refreshCredentials({ refreshToken: "rt_bad" }, { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() });
+
+    expect(out?.error).toBe("invalid_grant");
+  });
 });

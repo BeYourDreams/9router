@@ -159,9 +159,10 @@ function _refreshProjectId(provider, connectionId, accessToken) {
 async function markRefreshTokenExpired(connectionId, provider, errorResult) {
   if (!connectionId) return null;
   const reason = typeof errorResult?.code === "string" ? errorResult.code : (errorResult?.error || "invalid_grant");
+  // ponytail: nous stays enabled/selectable per user request; show red error, don't disable.
   const updates = {
     testStatus: "expired",
-    isActive: false,
+    isActive: provider === "nous" ? true : false,
     lastError: `[${provider}] refresh token invalid/expired (${reason}); re-authentication required`,
     errorCode: 401,
     lastErrorAt: new Date().toISOString(),

@@ -377,6 +377,7 @@ export class DefaultExecutor extends BaseExecutor {
       nous: async () => {
         const result = await refreshNousToken(credentials.refreshToken, log);
         if (!result) return null;
+        if (result.error) return result; // ponytail: preserve invalid_grant marker so chatCore can mark re-auth
         return {
           accessToken: result.accessToken,
           apiKey: result.apiKey,
