@@ -54,6 +54,41 @@ function restoreToolName(stateOrData, name) {
   return map && typeof map.get === "function" && map.has(raw) ? map.get(raw) : raw;
 }
 
+function closeOpenBlocks(state, results) {
+  stopThinkingBlock(state, results);
+  stopTextBlock(state, results);
+  if (state.toolCalls) {
+    for (const [idx, toolInfo] of state.toolCalls) {
+      const buffered = state.toolArgBuffers?.get(idx);
+      if (buffered) {
+        results.push({
+          type: "content_block_delta",
+          index: toolInfo.blockIndex,
+          delta: { type: "input_json_delta", partial_json: buffered },
+        });
+      }
+      results.push({ type: "content_block_stop", index: toolInfo.blockIndex });
+    }
+  }
+}
+
+function flushUnfinished(state) {
+  // ponytail: upstream ended mid-stream without finish_reason; emit terminal events so Claude clients don't hang.
+  if (!state.messageStartSent || state.finishReasonSent) return null;
+  const results = [];
+  closeOpenBlocks(state, results);
+  state.finishReasonSent = true;
+  state.finishReason = state.finishReason || (state.toolCalls?.size > 0 ? "tool_calls" : "stop");
+  const finalUsage = state.usage || { input_tokens: 0, output_tokens: 0 };
+  results.push({
+    type: "message_delta",
+    delta: { stop_reason: convertFinishReason(state.finishReason) },
+    usage: finalUsage,
+  });
+  results.push({ type: "message_stop" });
+  return results;
+}
+
 export function kiroToClaudeResponse(chunk, state) {
   // KiroExecutor emits chat.completion.chunk objects; tolerate string chunks
   // by attempting a parse (defensive — the direct path is always objects).
@@ -68,6 +103,7 @@ export function kiroToClaudeResponse(chunk, state) {
     }
   }
 
+  if (!chunk) return flushUnfinished(state);
   if (!data || !data.choices?.[0]) return null;
 
   const results = [];
@@ -196,29 +232,16 @@ export function kiroToClaudeResponse(chunk, state) {
   }
 
   // Finish.
-  if (choice.finish_reason) {
-    stopThinkingBlock(state, results);
-    stopTextBlock(state, results);
+  const finishReason = choice.finish_reason || delta.finish_reason;
+  if (finishReason && !state.finishReasonSent) {
+    closeOpenBlocks(state, results);
 
-    if (state.toolCalls) {
-      for (const [idx, toolInfo] of state.toolCalls) {
-        const buffered = state.toolArgBuffers?.get(idx);
-        if (buffered) {
-          results.push({
-            type: "content_block_delta",
-            index: toolInfo.blockIndex,
-            delta: { type: "input_json_delta", partial_json: buffered },
-          });
-        }
-        results.push({ type: "content_block_stop", index: toolInfo.blockIndex });
-      }
-    }
-
-    state.finishReason = choice.finish_reason;
+    state.finishReason = finishReason;
+    state.finishReasonSent = true;
     const finalUsage = state.usage || { input_tokens: 0, output_tokens: 0 };
     results.push({
       type: "message_delta",
-      delta: { stop_reason: convertFinishReason(choice.finish_reason) },
+      delta: { stop_reason: convertFinishReason(finishReason) },
       usage: finalUsage,
     });
     results.push({ type: "message_stop" });

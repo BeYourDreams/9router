@@ -68,13 +68,48 @@ function stopTextBlock(state, results) {
   state.textBlockStarted = false;
 }
 
+function closeOpenBlocks(state, results) {
+  stopThinkingBlock(state, results);
+  stopTextBlock(state, results);
+  for (const [idx, toolInfo] of state.toolCalls) {
+    const buffered = state.toolArgBuffers?.get(idx);
+    if (buffered) {
+      const sanitized = sanitizeToolArgs(toolInfo.name, buffered);
+      results.push({
+        type: "content_block_delta",
+        index: toolInfo.blockIndex,
+        delta: { type: "input_json_delta", partial_json: sanitized }
+      });
+    }
+    results.push({ type: "content_block_stop", index: toolInfo.blockIndex });
+  }
+}
+
+function flushUnfinished(state) {
+  // ponytail: upstream ended mid-stream without finish_reason; emit terminal events so Claude clients don't hang.
+  if (!state.messageStartSent || state.finishReasonSent) return null;
+  const results = [];
+  closeOpenBlocks(state, results);
+  state.finishReasonSent = true;
+  state.finishReason = state.finishReason || (state.toolCalls.size > 0 ? "tool_calls" : "stop");
+  const finalUsage = state.usage || { input_tokens: 0, output_tokens: 0 };
+  results.push({
+    type: "message_delta",
+    delta: { stop_reason: convertFinishReason(state.finishReason) },
+    usage: finalUsage
+  });
+  results.push({ type: "message_stop" });
+  return results;
+}
+
 // Convert OpenAI stream chunk to Claude format
 export function openaiToClaudeResponse(chunk, state) {
-  if (!chunk || !chunk.choices?.[0]) return null;
+  if (!chunk) return flushUnfinished(state);
+  if (!chunk.choices?.[0]) return null;
 
   const results = [];
   const choice = chunk.choices[0];
-  const delta = choice.delta;
+  const delta = choice.delta || {};
 
   // Track usage from OpenAI chunk if available
   if (chunk.usage && typeof chunk.usage === "object") {
@@ -223,36 +258,20 @@ export function openaiToClaudeResponse(chunk, state) {
     }
   }
 
-  // Finish
-  if (choice.finish_reason) {
-    stopThinkingBlock(state, results);
-    stopTextBlock(state, results);
-
-    for (const [idx, toolInfo] of state.toolCalls) {
-      // Emit buffered + sanitized args as single delta before stop
-      const buffered = state.toolArgBuffers?.get(idx);
-      if (buffered) {
-        const sanitized = sanitizeToolArgs(toolInfo.name, buffered);
-        results.push({
-          type: "content_block_delta",
-          index: toolInfo.blockIndex,
-          delta: { type: "input_json_delta", partial_json: sanitized }
-        });
-      }
-      results.push({
-        type: "content_block_stop",
-        index: toolInfo.blockIndex
-      });
-    }
+  // Finish (finish_reason may be on choice or, for some gateways, on delta)
+  const finishReason = choice.finish_reason || delta.finish_reason;
+  if (finishReason && !state.finishReasonSent) {
+    closeOpenBlocks(state, results);
 
     // Mark finish for later usage injection in stream.js
-    state.finishReason = choice.finish_reason;
+    state.finishReason = finishReason;
+    state.finishReasonSent = true;
 
     // Use tracked usage (will be estimated in stream.js if not valid)
     const finalUsage = state.usage || { input_tokens: 0, output_tokens: 0 };
     results.push({
       type: "message_delta",
-      delta: { stop_reason: convertFinishReason(choice.finish_reason) },
+      delta: { stop_reason: convertFinishReason(finishReason) },
       usage: finalUsage
     });
     results.push({ type: "message_stop" });

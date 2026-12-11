@@ -17,7 +17,20 @@ function createChunk(state, delta, finishReason = null) {
 
 // Convert Claude stream chunk to OpenAI format
 export function claudeToOpenAIResponse(chunk, state) {
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: upstream ended without message_stop; emit a terminal finish chunk so OpenAI clients don't hang.
+    if (state.finishReasonSent || !state.messageId) return null;
+    state.finishReasonSent = true;
+    const finishReason = state.finishReason || (state.toolCalls?.size > 0 ? OPENAI_FINISH.TOOL_CALLS : OPENAI_FINISH.STOP);
+    const usageObj = (state.usage && typeof state.usage === 'object') ? {
+      usage: {
+        prompt_tokens: state.usage.input_tokens || 0,
+        completion_tokens: state.usage.output_tokens || 0,
+        total_tokens: (state.usage.input_tokens || 0) + (state.usage.output_tokens || 0)
+      }
+    } : {};
+    return [{ ...createChunk(state, {}, finishReason), ...usageObj }];
+  }
 
   const results = [];
   const event = chunk.type;
