@@ -50,7 +50,16 @@ function makeChunk(state, delta, finishReason = null) {
 const mapFinishReason = (reason) => toOpenAIFinish(reason, "commandcode");
 
 export function commandCodeToOpenAIResponse(chunk, state) {
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: upstream ended without finish event; emit terminal chunk so OpenAI clients don't hang.
+    if (!state.responseId || state.finishSent) return null;
+    state.finishSent = true;
+    const finishReason = state.finishReason || (state.toolIndex > 0 ? OPENAI_FINISH.TOOL_CALLS : OPENAI_FINISH.STOP);
+    const finalChunk = makeChunk(state, {}, finishReason);
+    const usage = toOpenAIUsage(state.usage, "commandcode");
+    if (usage) finalChunk.usage = usage;
+    return finalChunk;
+  }
 
   // Already-OpenAI chunk: pass through
   if (chunk && typeof chunk === "object" && chunk.object === "chat.completion.chunk") {
@@ -161,6 +170,7 @@ export function commandCodeToOpenAIResponse(chunk, state) {
       const totalUsage = event.totalUsage || state.usage;
       const usage = toOpenAIUsage(totalUsage, "commandcode");
       if (usage) finalChunk.usage = usage;
+      state.finishSent = true;
       out.push(finalChunk);
       break;
     }
