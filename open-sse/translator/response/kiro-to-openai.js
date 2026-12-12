@@ -30,7 +30,15 @@ function restoreToolName(state, name) {
 
 export function kiroToOpenAIResponse(chunk, state) {
   
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: upstream ended without messageStopEvent; emit terminal chunk so OpenAI clients don't hang.
+    if (state.finishReason || !state.responseId) return null;
+    const finishReason = toOpenAIFinish(state.hadToolUse ? "tool_use" : "stop", "kiro");
+    state.finishReason = finishReason;
+    const openaiChunk = buildChunk(chunkMeta(state), {}, finishReason);
+    if (state.usage && typeof state.usage === "object") openaiChunk.usage = state.usage;
+    return openaiChunk;
+  }
 
   // If chunk is already in OpenAI format (from executor transform), return it
   // with the client's tool names restored.

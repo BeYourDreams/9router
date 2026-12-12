@@ -11,7 +11,19 @@ import { FORMATS } from "../formats.js";
  * this is a passthrough translator (similar to Kiro pattern)
  */
 export function cursorToOpenAIResponse(chunk, state) {
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: cursor executor usually emits finish_reason, but flush defensively.
+    if (state?.finishReasonSent) return null;
+    if (!state?.started && !state?.responseId && !state?.messageId) return null;
+    state.finishReasonSent = true;
+    return {
+      id: state.responseId || `chatcmpl-${Date.now()}`,
+      object: "chat.completion.chunk",
+      created: state.created || Math.floor(Date.now() / 1000),
+      model: state.model || "cursor",
+      choices: [{ index: 0, delta: {}, finish_reason: state.toolCalls?.size > 0 ? "tool_calls" : "stop" }]
+    };
+  }
 
   // If chunk is already in OpenAI format (from executor transform), return as-is
   if (chunk.object === "chat.completion.chunk" && chunk.choices) {

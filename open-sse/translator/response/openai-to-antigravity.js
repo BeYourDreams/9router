@@ -8,7 +8,24 @@ import { extractReasoningText } from "../concerns/reasoning.js";
 //   data: {"response":{"candidates":[{"content":{"role":"model","parts":[...]}, "finishReason":"STOP"}], "usageMetadata":{...}, "modelVersion":"...", "responseId":"..."}}
 // Tool calls: OpenAI sends incremental args across chunks → accumulate and emit ONCE at finish
 export function openaiToAntigravityResponse(chunk, state) {
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: upstream ended without finish_reason; emit terminal candidate so Gemini clients don't hang.
+    if (state.finishSent || !state._responseId) return null;
+    state.finishSent = true;
+    const response = {
+      candidates: [{ content: { role: GEMINI_ROLE.MODEL, parts: [{ text: "" }] }, finishReason: GEMINI_FINISH.STOP }],
+      modelVersion: state._modelVersion || "",
+      responseId: state._responseId
+    };
+    if (state._usage) {
+      response.usageMetadata = {
+        promptTokenCount: state._usage.prompt_tokens || 0,
+        candidatesTokenCount: state._usage.completion_tokens || 0,
+        totalTokenCount: state._usage.total_tokens || 0
+      };
+    }
+    return { response };
+  }
 
   const choice = chunk.choices?.[0];
   if (!choice) {
@@ -96,6 +113,7 @@ export function openaiToAntigravityResponse(chunk, state) {
       [OPENAI_FINISH.CONTENT_FILTER]: GEMINI_FINISH.SAFETY
     };
     candidate.finishReason = reasonMap[finishReason] || GEMINI_FINISH.STOP;
+    state.finishSent = true;
   }
 
   // Build response

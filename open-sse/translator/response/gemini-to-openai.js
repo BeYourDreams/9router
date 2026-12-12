@@ -39,7 +39,15 @@ function emitFunctionCall(functionCall, state, signature = null) {
 
 // Convert Gemini response chunk to OpenAI format
 export function geminiToOpenAIResponse(chunk, state) {
-  if (!chunk) return null;
+  if (!chunk) {
+    // ponytail: upstream ended without finishReason; emit terminal chunk so OpenAI clients don't hang.
+    if (state.finishReason || !state.messageId) return null;
+    const finishReason = state.geminiToolCallCount > 0 ? OPENAI_FINISH.TOOL_CALLS : OPENAI_FINISH.STOP;
+    const finalChunk = buildChunk(chunkMeta(state), {}, finishReason);
+    if (state.usage) finalChunk.usage = state.usage;
+    state.finishReason = finishReason;
+    return [finalChunk];
+  }
   
   // Handle Antigravity wrapper
   const response = chunk.response || chunk;

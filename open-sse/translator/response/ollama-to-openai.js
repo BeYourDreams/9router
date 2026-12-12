@@ -18,7 +18,16 @@ import { toOpenAIFinish } from "../concerns/finishReason.js";
  *  "choices": [{"index": 0, "delta": {"content": "..."}, "finish_reason": null}]}
  */
 export function ollamaToOpenAIResponse(chunk, state) {
-  if (!chunk || typeof chunk !== "object") return null;
+  if (!chunk) {
+    // ponytail: upstream ended without done; emit terminal chunk so OpenAI clients don't hang.
+    if (!state.ollama || state.finishReasonSent) return null;
+    state.finishReasonSent = true;
+    const finishReason = state.hadToolCalls ? OPENAI_FINISH.TOOL_CALLS : OPENAI_FINISH.STOP;
+    const doneChunk = buildChunk({ id: state.ollama.id, created: state.ollama.created, model: state.ollama.model }, {}, finishReason);
+    if (state.usage) doneChunk.usage = state.usage;
+    return doneChunk;
+  }
+  if (typeof chunk !== "object") return null;
 
   // Initialize state on first chunk
   if (!state.ollama) {
@@ -41,6 +50,7 @@ export function ollamaToOpenAIResponse(chunk, state) {
       finishReason = OPENAI_FINISH.TOOL_CALLS;
     }
 
+    state.finishReasonSent = true;
     const doneChunk = buildChunk({ id, created, model }, {}, finishReason);
     doneChunk.usage = usage;
     return doneChunk;
