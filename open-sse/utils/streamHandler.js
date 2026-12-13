@@ -192,7 +192,7 @@ export function createDisconnectAwareStream(transformStream, streamController, o
  * @param {TransformStream} transformStream - Transform stream for SSE
  * @param {object} streamController - Stream controller from createStreamController
  */
-export function pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal = null, stallTimeoutMs = STREAM_STALL_TIMEOUT_MS) {
+export function pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal = null, stallTimeoutMs = STREAM_STALL_TIMEOUT_MS, firstChunkTimeoutMs = stallTimeoutMs) {
   let stallTimer = null;
   let chunkCount = 0;
   let totalBytes = 0;
@@ -203,15 +203,16 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
   const clearStall = () => {
     if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
   };
-  const armStall = () => {
+  // ponytail: TTFT window before first byte, idle window after. No hard cap; both configurable.
+  const armStall = (ms = stallTimeoutMs, reason = "stream stall timeout") => {
     clearStall();
     stallTimer = setTimeout(() => {
       stallTimer = null;
-      abortMessage = "stream stall timeout";
-      dbg(tag, `STALL TIMEOUT ${stallTimeoutMs}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${Date.now() - lastChunkAt}ms`);
-      streamController.handleError?.(new Error("stream stall timeout"));
+      abortMessage = reason;
+      dbg(tag, `STALL TIMEOUT ${ms}ms | chunks=${chunkCount} | bytes=${totalBytes} | sinceLast=${Date.now() - lastChunkAt}ms`);
+      streamController.handleError?.(new Error(reason));
       streamController.abort?.();
-    }, stallTimeoutMs);
+    }, ms);
   };
 
   // Wrap controller so every termination path clears the stall timer.
@@ -227,8 +228,8 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
     abort: () => { clearStall(); streamController.abort(); }
   };
 
-  armStall();
-  dbg(tag, `pipe start | stallTimeout=${stallTimeoutMs}ms`);
+  armStall(firstChunkTimeoutMs, "first chunk timeout");
+  dbg(tag, `pipe start | stallTimeout=${stallTimeoutMs}ms | firstChunkTimeout=${firstChunkTimeoutMs}ms`);
 
   const upstreamTap = new TransformStream({
     transform(chunk, controller) {
