@@ -3119,12 +3119,21 @@ function handleRequest(req, res) {
             // Chat Completions API SSE stream
             const hasAliases = aliasToOriginal.size > 0;
             let streamAbortedByError = false;
+            let sawFinishReason = false;
+            let sawToolCalls = false;
+            let sawDone = false;
             const handleChatStreamLine = (line) => {
               if (streamAbortedByError) return;
               if (!line.startsWith("data: ")) return;
               const raw = line.slice(6).trim();
               if (!raw) return;
               if (raw === "[DONE]") {
+                if (!sawFinishReason) {
+                  sawFinishReason = true;
+                  // ponytail: upstream ended without finish_reason; synthesize terminal chunk before [DONE].
+                  writeSse(`data: ${JSON.stringify({ id: completionId, object: "chat.completion.chunk", created, model: targetModel, choices: [{ index: 0, delta: {}, finish_reason: sawToolCalls ? "tool_calls" : "stop" }] })}\n\n`);
+                }
+                sawDone = true;
                 writeSse("data: [DONE]\n\n");
                 return;
               }
@@ -3140,6 +3149,8 @@ function handleRequest(req, res) {
                   return;
                 }
               } catch {}
+              if (!sawFinishReason && /"finish_reason"\s*:\s*"[a-z]/i.test(raw)) sawFinishReason = true;
+              if (!sawToolCalls && raw.includes('"tool_calls"')) sawToolCalls = true;
               // Zero-parse fast path: when no client tools are aliased and the chunk
               // carries no `"reasoning":` field to normalize, forward raw SSE bytes directly.
               if (!hasAliases && !raw.includes('"reasoning"')) {
@@ -3167,7 +3178,13 @@ function handleRequest(req, res) {
 
             await consumeSseLines(reader, decoder, handleChatStreamLine);
             if (!res.writableEnded) {
-              if (!sseHeadersSent) writeSse("data: [DONE]\n\n");
+              if (!streamAbortedByError) {
+                if (!sawFinishReason) {
+                  // ponytail: upstream ended without finish_reason; synthesize terminal chunk.
+                  writeSse(`data: ${JSON.stringify({ id: completionId, object: "chat.completion.chunk", created, model: targetModel, choices: [{ index: 0, delta: {}, finish_reason: sawToolCalls ? "tool_calls" : "stop" }] })}\n\n`);
+                }
+                if (!sawDone) writeSse("data: [DONE]\n\n");
+              }
               res.end();
             }
             return;
