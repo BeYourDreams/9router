@@ -80,6 +80,12 @@ const isMain = process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/build-serv
 
 if (isMain) {
   const argv = process.argv.slice(2);
+  const totalMb = Math.floor(totalmem() / 1024 / 1024);
+  const minTotalMb = 2048; // ponytail: 1GB total OOMs (Node heap + Turbopack/Rust); upgrade: add swap or build on >=4GB / set NINEROUTER_BUILD_HEAP_MB to force.
+  if (!process.env.NINEROUTER_BUILD_HEAP_MB && totalMb < minTotalMb) {
+    console.error(`[build] Insufficient memory: ${totalMb}MB RAM detected, minimum ${minTotalMb}MB required (Next/Turbopack). Add swap or set NINEROUTER_BUILD_HEAP_MB=<mb> to override.`);
+    process.exit(1);
+  }
   const limits = buildLimits();
   const { env } = resolveDistDir(argv, { ...process.env, NEXT_TELEMETRY_DISABLED: "1" });
   const passthrough = withoutSandbox(argv);
