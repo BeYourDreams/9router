@@ -21,8 +21,8 @@ describe("buildLimits", () => {
     expect(buildLimits(env(), 128 * GB, 32, 128 * GB).heapMb).toBe(8192);
   });
 
-  it("keeps a floor of 1GB heap so a small box still finishes", () => {
-    expect(buildLimits(env(), 2 * GB, 1, 2 * GB).heapMb).toBe(1024);
+  it("keeps a floor of 2GB heap (swap allowed on tight boxes)", () => {
+    expect(buildLimits(env(), 2 * GB, 1, 2 * GB).heapMb).toBe(2048);
   });
 
   it("caps jobs by free RAM to avoid thrash on a busy box", () => {
@@ -31,16 +31,16 @@ describe("buildLimits", () => {
     expect(buildLimits(env(), 20 * GB, 6, 10.5 * GB).jobs).toBe(2);
   });
 
-  it("caps heap by free RAM too (total-only heap OOMs on a busy box)", () => {
-    // 20GB total but only 3.1GB free: reserve headroom, don't page.
+  it("caps heap by free RAM too, but never below 2GB floor (swap may page)", () => {
+    // 20GB total but only 3.1GB free: budget is tiny, floor wins (swap allowed).
     const l = buildLimits(env(), 20 * GB, 6, 3.1 * GB);
     expect(l.jobs).toBe(1);
-    expect(l.heapMb).toBe(1024); // floor(3.1*1024*0.45)-1536 < floor => 1GB floor
+    expect(l.heapMb).toBe(2048);
   });
 
-  it("stays no-page on a 20GB/5GB-free 6-core box", () => {
+  it("uses 2GB floor on a 20GB/5GB-free 6-core box (swap allowed)", () => {
     const l = buildLimits(env(), 20 * GB, 6, 5.25 * GB);
-    expect(l).toEqual({ heapMb: 1024, jobs: 1 });
+    expect(l).toEqual({ heapMb: 2048, jobs: 1 });
   });
 
   it("honours explicit overrides, even when free RAM is low", () => {

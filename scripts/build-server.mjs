@@ -24,14 +24,15 @@
 import { cpus, freemem, totalmem } from "node:os";
 import { execSync } from "node:child_process";
 import { runNext } from "./spawn.mjs";
-import { resolveDistDir, withoutSandbox } from "./dist-dir.mjs";
+import { resolveDistDir, wantsSandbox, withoutSandbox } from "./dist-dir.mjs";
+import { portOccupied } from "./build-state.mjs";
+import { DEFAULT_PORT, resolvePort } from "./server-port.mjs";
 import { copyStandaloneAssets } from "./copy-standalone-assets.mjs";
 
 const HEAP_CAP_MB = 8192;
-const HEAP_FLOOR_MB = 1024;
-// Memory is the failure mode (paging/OOM kills the build); CPU is secondary.
-// Defaults reserve headroom for Turbopack/OS/resident apps to avoid paging; set
-// NINEROUTER_BUILD_HEAP_MB / NINEROUTER_BUILD_JOBS to override.
+const HEAP_FLOOR_MB = 2048; // ponytail: min 2GB heap; swap allowed on tight hosts. Upgrade: NINEROUTER_BUILD_HEAP_MB.
+// Defaults prefer no paging; swap-backed builds are allowed when RAM is tight.
+// Set NINEROUTER_BUILD_HEAP_MB / NINEROUTER_BUILD_JOBS to override.
 
 function getPhysicalCoreCount(logicalCount) {
   try {
@@ -81,14 +82,32 @@ const isMain = process.argv[1]?.replace(/\\/g, "/").endsWith("scripts/build-serv
 if (isMain) {
   const argv = process.argv.slice(2);
   const totalMb = Math.floor(totalmem() / 1024 / 1024);
-  const minTotalMb = 2048; // ponytail: 1GB total OOMs (Node heap + Turbopack/Rust); upgrade: add swap or build on >=4GB / set NINEROUTER_BUILD_HEAP_MB to force.
+  const minTotalMb = 2048;
   if (!process.env.NINEROUTER_BUILD_HEAP_MB && totalMb < minTotalMb) {
-    console.error(`[build] Insufficient memory: ${totalMb}MB RAM detected, minimum ${minTotalMb}MB required (Next/Turbopack). Add swap or set NINEROUTER_BUILD_HEAP_MB=<mb> to override.`);
-    process.exit(1);
+    // ponytail: allow swap-backed builds on low-RAM hosts. Upgrade: set NINEROUTER_BUILD_HEAP_MB.
+    console.warn(`[build] Low RAM: ${totalMb}MB detected (< ${minTotalMb}MB). Proceeding; swap/disk may be used. Set NINEROUTER_BUILD_HEAP_MB to override.`);
   }
-  const limits = buildLimits();
+  const sandbox = wantsSandbox(argv);
   const { env } = resolveDistDir(argv, { ...process.env, NEXT_TELEMETRY_DISABLED: "1" });
   const passthrough = withoutSandbox(argv);
+
+  // next build rmdirs <distDir>/standalone (live prod cwd). Building into .next while prod port is up = EBUSY/crash.
+  // ponytail: refuse when prod port occupied; sandbox unaffected. Upgrade: --force flag.
+  if (!sandbox && env.NEXT_DIST_DIR === ".next") {
+    const port = resolvePort();
+    const occupied = (await portOccupied(port)) ? port : ((await portOccupied(DEFAULT_PORT)) ? DEFAULT_PORT : 0);
+    if (occupied) {
+      console.error(
+        `\n[build] Refusing to build into .next while port ${occupied} is in use (production owns .next/standalone).\n` +
+        `        This would fail with EBUSY or break the running server.\n` +
+        `        Verify with: npm run build -- --sandbox\n` +
+        `        Real release: rebuild only when 20128 is stopped via the authorized maintenance flow.\n`
+      );
+      process.exit(1);
+    }
+  }
+
+  const limits = buildLimits();
 
   if (limits) {
     env.NODE_OPTIONS = `${process.env.NODE_OPTIONS || ""} --max-old-space-size=${limits.heapMb}`.trim();
@@ -96,7 +115,7 @@ if (isMain) {
     env.UV_THREADPOOL_SIZE = String(limits.jobs);
     env.NEXT_WEBPACK_PARALLELISM = process.env.NEXT_WEBPACK_PARALLELISM || String(limits.jobs);
     env.RUST_MIN_STACK = process.env.RUST_MIN_STACK || "16777216";
-console.log(`[build] capped: heap ${limits.heapMb}MB, ${limits.jobs} jobs (set NINEROUTER_BUILD_HEAP_MB/JOBS to override)`);
+console.log(`[build] capped: heap ${limits.heapMb}MB, ${limits.jobs} jobs (swap allowed; set NINEROUTER_BUILD_HEAP_MB/JOBS to override)`);
   }
 
   console.log(`[build] next build → ${env.NEXT_DIST_DIR}${passthrough.length ? " " + passthrough.join(" ") : ""}`);
