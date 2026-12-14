@@ -1,7 +1,7 @@
 // `npm run dev` wrapper.
 //
 // Injects the resolved port so the port is defined once (scripts/server-port.mjs)
-// instead of being repeated — with POSIX-only `${PORT:-...}` syntax — in every
+// instead of being repeated — with POSIX-only ${PORT:-...} syntax — in every
 // npm script.
 //
 // The dev server goes through scripts/spawn.mjs like every other child process:
@@ -12,9 +12,11 @@
 // once made a bare `import` of this file launch a dev server on the
 // production port.
 
+import { existsSync, rmSync } from "node:fs";
 import { run, nextCliArgs } from "./spawn.mjs";
 import { resolvePort, withPortEnv, portFlagFromArgv } from "./server-port.mjs";
 import { resolveDistDir, assertNotProductionPort, withoutSandbox } from "./dist-dir.mjs";
+import { portOccupied } from "./build-state.mjs";
 
 /**
  * True when dev-server.mjs is the entrypoint Node was asked to run.
@@ -61,8 +63,20 @@ if (isMain) {
   const nextArgs = withoutSandbox(argv);
   // resolvePort() reads env/.env only; without the translation above, a dev server
   // silently binds the production port and shadows the live instance.
-  const port = assertNotProductionPort(resolvePort(), { sandbox: argv.includes("--sandbox") });
+  const sandbox = argv.includes("--sandbox");
+  const port = assertNotProductionPort(resolvePort(), { sandbox });
   const distEnv = resolveDistDir(argv).env;
+
+  // ponytail: clean sandbox dist on start (user-requested); skip if port already in use. Upgrade: --no-clean.
+  if (sandbox) {
+    const distDir = distEnv.NEXT_DIST_DIR;
+    if (await portOccupied(port)) {
+      console.log(`[dev] port ${port} in use; skipping ${distDir} cleanup`);
+    } else if (existsSync(distDir)) {
+      rmSync(distDir, { recursive: true, force: true });
+      console.log(`[dev] cleaned ${distDir}`);
+    }
+  }
 
   const args = resolveDevArgs({ webpack: nextArgs.includes("--webpack"), port });
 

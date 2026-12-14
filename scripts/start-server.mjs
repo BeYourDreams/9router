@@ -24,7 +24,7 @@
 // `shell: true` — see the header comment there for the "'C:\Program' is not
 // recognized" / DEP0190 bug this prevents.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import { run } from "./spawn.mjs";
 import { resolvePort, withPortEnv, portFlagFromArgv } from "./server-port.mjs";
@@ -59,6 +59,12 @@ if (await portOccupied(port)) {
     `    npm run build -- --sandbox && node scripts/start-server.mjs --sandbox --port 20127\n` +
     `  Then restart 20128 via the authorized maintenance flow (do NOT kill the port).`);
   process.exit(0);
+}
+
+// ponytail: clean sandbox dist on start (user-requested); port-free confirmed above. Upgrade: --no-clean.
+if (wantsSandbox(argv) && existsSync(buildDir)) {
+  rmSync(buildDir, { recursive: true, force: true });
+  console.log(`[9router] cleaned ${distDir}`);
 }
 
 /** The standalone tree is only servable with assets + the wrapper present. */
