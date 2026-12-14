@@ -168,6 +168,7 @@ import p159w from "./xinghuo-web.js";
 import p160w from "./yuanbao-web.js";
 import p172 from "./deepai.js";
 import p173 from "./amd.js";
+import p174 from "./chatgpt.js";
 
 export default [
   p0,
@@ -336,4 +337,5 @@ export default [
   p165,
   p172,
   p173,
+  p174,
 ];

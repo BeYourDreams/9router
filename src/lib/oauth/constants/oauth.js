@@ -204,6 +204,12 @@ export const NOUS_CONFIG = {
   scope: "inference:invoke inference:mint_agent_key",
 };
 
+// Trae dynamic-port proxy (upstream v0.6.2) — loopback callback at /callback.
+export const TRAE_CONFIG = {
+  callbackPath: "/callback",
+  oauthTimeoutMs: 600_000,
+};
+
 // DeepAI Code — RFC 8252 loopback sign-in that mints an inference Api-Key.
 // The callback path is fixed upstream (only the port is ours to choose), and
 // the upstream requires a 64-hex state. Google/Apple accounts only.

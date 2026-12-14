@@ -221,6 +221,15 @@ function shouldBypassMitmDns(url) {
   } catch { return false; }
 }
 
+/** Resolve a connection's own proxy URL, honoring its noProxy list. */
+export function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
+  const enabled = proxyOptions?.enabled === true || proxyOptions?.connectionProxyEnabled === true;
+  if (!enabled) return null;
+  const url = normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
+  if (!url) return null;
+  return normalizeProxyUrl(url);
+}
+
 // Node 22 / OpenSSL 3.6 sends the PQ-hybrid X25519MLKEM768 group by default,
 // which some ISP DPI resets; classical groups pass, with NIST fallbacks for older servers.
 const TLS_ECDH_CURVE = process.env.NINEROUTER_TLS_ECDH_CURVE || "X25519:P-256:P-384";

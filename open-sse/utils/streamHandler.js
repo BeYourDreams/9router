@@ -203,7 +203,7 @@ export function pipeWithDisconnect(providerResponse, transformStream, streamCont
   const clearStall = () => {
     if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; }
   };
-  // ponytail: TTFT window before first byte, idle window after. No hard cap; both configurable.
+  // TTFT window before the first byte, idle window after; both configurable, no hard cap.
   const armStall = (ms = stallTimeoutMs, reason = "stream stall timeout") => {
     clearStall();
     stallTimer = setTimeout(() => {
