@@ -107,10 +107,9 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   const onAbortTerminal = isResponsesPassthrough
     ? buildAbortedResponsesTerminalBytes
     : (message) => buildStreamErrorBytes(HTTP_STATUS.GATEWAY_TIMEOUT, message, sourceFormat);
-  // ponytail: 30s idle cap after first byte; separate (configurable) TTFT window before first byte. No hard cap.
+  // Idle cap after the first byte; a separate TTFT window applies before it.
   const stallTimeoutMs = PROVIDERS[provider]?.stallTimeoutMs || STREAM_STALL_TIMEOUT_MS;
-  const firstChunkTimeoutMs = PROVIDERS[provider]?.firstChunkTimeoutMs || STREAM_FIRST_CHUNK_TIMEOUT_MS;
-  const transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs, firstChunkTimeoutMs);
+  const transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs, STREAM_FIRST_CHUNK_TIMEOUT_MS);
 
   saveRequestDetail(buildRequestDetail({
     provider, model, connectionId,
