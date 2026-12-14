@@ -18,6 +18,7 @@ export default {
   transport: {
     baseUrl: "http://127.0.0.1:20135/v1/chat/completions",
     headers: {},
+    stallTimeoutMs: 300000, // 300s; iceman-free can idle >30s between chunks via bridge
   },
   models: [
     { id: "iceman-free", name: "Iceman Free" },
