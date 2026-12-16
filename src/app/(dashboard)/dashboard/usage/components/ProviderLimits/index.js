@@ -1224,7 +1224,7 @@ export default function ProviderLimits() {
               <span
                 className={`material-symbols-outlined text-[14px] ${signinAllBusy ? "animate-spin" : ""}`}
               >
-                {signinAllBusy ? "progress_activity" : autoSigninSummary.on ? "event_available" : "event_busy"}
+                {signinAllBusy ? "progress_activity" : "event_available"}
               </span>
               <span className="hidden sm:inline">Auto check-in</span>
               {autoSigninSummary.partial && (
