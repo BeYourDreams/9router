@@ -7,10 +7,11 @@ import { getProviderCustomModelRows } from "@/shared/utils/providerCustomModels"
 import { translate } from "@/i18n/runtime";
 
 // ponytail: free tier is only marked in the id/name upstream (no pricing in /models),
-// so it is a suffix heuristic. Upgrade path: ask the /models route for a priced `isFree` flag.
+// so it is a suffix heuristic. Upgrade path: ask the /models route for a priced isFree flag.
 const FREE_ID_RE = /(^|[^a-z0-9])free([^a-z0-9]|$)/i;
 
-function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testStatus, isTesting, selectable, selected, onSelect }) {
+function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias, onTest, testResult, isTesting, selectable, selected, onSelect }) {
+  const testStatus = testResult ? (testResult.ok ? "ok" : "error") : null;
   const borderColor = testStatus === "ok"
     ? "border-green-500/40"
     : testStatus === "error"
@@ -74,6 +75,9 @@ function CompatibleModelRow({ modelId, fullModel, copied, onCopy, onDeleteAlias,
             </div>
           )}
         </div>
+        {testStatus === "error" && !isTesting && (
+          <p role="status" className="mt-1 break-words text-xs text-red-500">{testResult.error}</p>
+        )}
       </div>
       {!selectable && (
         <button
@@ -109,9 +113,11 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         body: JSON.stringify({ model: `${providerStorageAlias}/${modelId}` }),
       });
       const data = await res.json();
-      setModelTestResults((prev) => ({ ...prev, [modelId]: data.ok ? "ok" : "error" }));
+      const ok = res.ok && data.ok === true;
+      const error = ok ? null : data.error || `Model test failed (HTTP ${res.status})`;
+      setModelTestResults((prev) => ({ ...prev, [modelId]: { ok, error } }));
     } catch {
-      setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
+      setModelTestResults((prev) => ({ ...prev, [modelId]: { ok: false, error: "Model test failed" } }));
     } finally {
       setTestingModelIds((prev) => { const n = new Set(prev); n.delete(modelId); return n; });
     }
@@ -289,7 +295,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               onCopy={onCopy}
               onDeleteAlias={() => source === "custom" ? onDeleteCustomModels([id]) : onDeleteAlias(alias)}
               onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
-              testStatus={modelTestResults[id]}
+              testResult={modelTestResults[id]}
               isTesting={testingModelIds.has(id)}
               selectable={bulkRemoving && source === "custom"}
               selected={selectedIds.has(id)}
