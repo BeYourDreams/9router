@@ -1,6 +1,6 @@
 {
   "name": "9router-app",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "description": "9Router web dashboard",
   "private": true,
   "engines": {
@@ -11,6 +11,7 @@
     "dev:webpack": "node scripts/dev-server.mjs --webpack",
     "build": "node scripts/build-server.mjs",
     "start": "node scripts/start-server.mjs",
+    "icons:subset": "node scripts/build-icon-font.mjs",
     "cli:pack": "npm --prefix cli run pack:cli",
     "cli:publish": "npm --prefix cli run publish:cli"
   },
@@ -63,6 +64,7 @@
     "playwright": "^1.64.1",
     "playwright-core": "^1.62.1",
     "postcss": "^8.5.6",
+    "subset-font": "^2.10.0",
     "tailwindcss": "^4",
     "wreq-js": "^3.3.0"
   },
