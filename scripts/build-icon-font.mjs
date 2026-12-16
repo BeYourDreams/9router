@@ -30,6 +30,7 @@ async function listFiles(dir) {
 function extractCandidates(source) {
   const candidates = new Set();
   const quotePattern = /["'`]([a-z][a-z0-9_]*)["'`]/g;
+  const iconLiteralPattern = /(?:^|[^a-z0-9_])([a-z][a-z0-9_]*)(?=[\s"'`<>{},;:)\]?])/g;
 
   for (const line of source.split("\n")) {
     if (/\bicon\b/i.test(line)) {
@@ -38,10 +39,12 @@ function extractCandidates(source) {
   }
 
   for (const match of source.matchAll(new RegExp(ICON_CLASS, "g"))) {
-    const tail = source.slice(match.index, match.index + 320);
+    // Look far enough ahead to cover className expressions and multiline JSX.
+    const tail = source.slice(match.index, match.index + 1600);
     const text = tail.match(/>\s*([a-z][a-z0-9_]*)\s*</);
     if (text) candidates.add(text[1]);
     for (const quoted of tail.matchAll(quotePattern)) candidates.add(quoted[1]);
+    for (const literal of tail.matchAll(iconLiteralPattern)) candidates.add(literal[1]);
   }
 
   return candidates;
@@ -61,7 +64,9 @@ async function main() {
     glyphToCodepoints.get(glyph).push(codepoint);
   }
 
-  const candidates = new Set();
+  // Keep static code icon names plus known dynamic/state-dependent icons used
+  // by the dashboard (e.g. a ternary icon chosen at runtime).
+  const candidates = new Set(["event_available", "event_busy"]);
   for (const dir of SCAN_DIRS) {
     for (const file of await listFiles(join(ROOT, dir))) {
       if (file.endsWith(".json")) continue;
