@@ -10,6 +10,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SANDBOX_DIST_DIR } from './dist-dir.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
@@ -19,10 +20,11 @@ const FALLBACK_PORT = 20127;
 const assetName = (tag) => '9router-standalone-' + tag + '.tar.gz';
 
 function parseArgs(argv) {
-  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false };
+  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false, local: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') out.check = true;
+    else if (arg === '--local') out.local = true;
     else if (arg === '--self-check') out.selfCheck = true;
     else if (arg === '--skip-pull') out.skipPull = true;
     else if (arg === '--tag' || arg === '--port' || arg === '--repo') {
@@ -43,7 +45,9 @@ function portNumber(value) {
 }
 
 function repoFromRemote() {
-  for (const remote of ['upstream', 'origin']) {
+  // origin first: only our own remote publishes the standalone artifact (see
+  // .github/workflows/standalone-release.yml); upstream releases have no assets.
+  for (const remote of ['origin', 'upstream']) {
     const result = spawnSync('git', ['remote', 'get-url', remote], { cwd: PROJECT_ROOT, encoding: 'utf8' });
     if (result.status !== 0) continue;
     const match = result.stdout.trim().match(/(?:github\.com[:/])([^/]+)\/([^/.]+?)(?:\.git)?\/?$/);
@@ -119,6 +123,70 @@ function verifyChecksum(archive, checksumFile, expectedAsset) {
   if (expected !== actual) throw new Error('SHA-256 mismatch: expected ' + expected + ', got ' + actual);
 }
 
+async function fetchArtifact(opts, releasesDir) {
+  const tag = await latestTag(opts);
+  const releaseDir = join(releasesDir, tag.replace(/[\\/]/g, '_'));
+  if (existsSync(join(releaseDir, 'custom-server.js'))) {
+    console.log('[9router] artifact already downloaded: ' + tag);
+    return { tag, releaseDir };
+  }
+
+  const asset = assetName(tag);
+  const tmp = mkdtempSync(join(releasesDir, '.tmp-'));
+  console.log('[9router] downloading ' + asset + '...');
+  try {
+    const archive = join(tmp, asset);
+    const checksum = join(tmp, asset + '.sha256');
+    const base = opts.releaseBase + '/' + encodeURIComponent(tag);
+    await download(base + '/' + encodeURIComponent(asset), archive, 'asset');
+    await download(base + '/' + encodeURIComponent(asset + '.sha256'), checksum, 'asset');
+    verifyChecksum(archive, checksum, asset);
+
+    const out = join(tmp, 'out');
+    mkdirSync(out);
+    await run('tar', ['-xzf', asset, '-C', 'out'], { cwd: tmp });
+    if (!existsSync(join(out, 'custom-server.js'))) throw new Error('Artifact has no custom-server.js');
+    rmSync(releaseDir, { recursive: true, force: true });
+    renameSync(out, releaseDir);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return { tag, releaseDir };
+}
+
+// Fallback for when no CI artifact exists for this checkout: build from source,
+// reusing the sandbox dist dir so Turbopack's cache survives between runs.
+// ponytail: the release dir resolves node_modules by walking up to the repo, like
+// .next/standalone does; the tar artifact vendors them (see the release workflow).
+// Ceiling: moving .releases outside the project root breaks it - vendor them here.
+async function buildLocal(opts, releasesDir) {
+  // A dirty tree is untracked by any tag, so it always rebuilds into one scratch dir.
+  const dirty = git(['status', '--porcelain'], opts.projectRoot) ? '-dirty' : '';
+  const tag = 'local-' + git(['rev-parse', '--short', 'HEAD'], opts.projectRoot) + dirty;
+  const releaseDir = join(releasesDir, tag);
+  // Same "page loads but all JS 404s" guard start-server.mjs uses.
+  const complete = (dir) => existsSync(join(dir, 'custom-server.js')) && existsSync(join(dir, SANDBOX_DIST_DIR, 'static'));
+  if (!dirty && complete(releaseDir)) {
+    console.log('[9router] local build already present: ' + tag);
+    return { tag, releaseDir };
+  }
+
+  console.log('[9router] building ' + tag + ' from source into ' + SANDBOX_DIST_DIR + '...');
+  await run(process.execPath, [join(opts.projectRoot, 'scripts', 'build-server.mjs')], {
+    cwd: opts.projectRoot,
+    env: { ...process.env, NEXT_DIST_DIR: SANDBOX_DIST_DIR, NEXT_TELEMETRY_DISABLED: '1' },
+  });
+
+  const standalone = join(opts.projectRoot, SANDBOX_DIST_DIR, 'standalone');
+  if (!existsSync(join(standalone, 'custom-server.js'))) {
+    throw new Error('local build produced no ' + SANDBOX_DIST_DIR + '/standalone/custom-server.js');
+  }
+  rmSync(releaseDir, { recursive: true, force: true });
+  mkdirSync(releaseDir, { recursive: true });
+  cpSync(standalone, releaseDir, { recursive: true, force: true });
+  return { tag, releaseDir };
+}
+
 async function update(opts) {
   if (!opts.skipPull) {
     console.log('[9router] fetching latest source...');
@@ -126,41 +194,25 @@ async function update(opts) {
     git(['pull', '--ff-only'], opts.projectRoot);
   }
 
-  const tag = await latestTag(opts);
   const releasesDir = join(opts.projectRoot, '.releases');
-  const releaseDir = join(releasesDir, tag.replace(/[\\/]/g, '_'));
   mkdirSync(releasesDir, { recursive: true });
 
-  if (existsSync(join(releaseDir, 'custom-server.js'))) {
-    console.log('[9router] artifact already downloaded: ' + tag);
-  } else {
-    const asset = assetName(tag);
-    const tmp = mkdtempSync(join(releasesDir, '.tmp-'));
-    console.log('[9router] downloading ' + asset + '...');
+  let release = null;
+  if (!opts.local) {
     try {
-      const archive = join(tmp, asset);
-      const checksum = join(tmp, asset + '.sha256');
-      const base = opts.releaseBase + '/' + encodeURIComponent(tag);
-      await download(base + '/' + encodeURIComponent(asset), archive, 'asset');
-      await download(base + '/' + encodeURIComponent(asset + '.sha256'), checksum, 'asset');
-      verifyChecksum(archive, checksum, asset);
-
-      const out = join(tmp, 'out');
-      mkdirSync(out);
-      await run('tar', ['-xzf', asset, '-C', 'out'], { cwd: tmp });
-      if (!existsSync(join(out, 'custom-server.js'))) throw new Error('Artifact has no custom-server.js');
-      rmSync(releaseDir, { recursive: true, force: true });
-      renameSync(out, releaseDir);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      release = await fetchArtifact(opts, releasesDir);
+    } catch (error) {
+      console.log('[9router] no release artifact (' + error.message + '); building from source.');
     }
   }
+  if (!release) release = await buildLocal(opts, releasesDir);
 
+  const { tag, releaseDir } = release;
   const envFile = join(opts.projectRoot, '.env');
   if (existsSync(envFile)) cpSync(envFile, join(releaseDir, '.env'), { force: true });
   writeFileSync(join(releasesDir, '.current'), tag + '\n');
   console.log('[9router] ready: ' + tag + ' -> ' + releaseDir);
-  return { tag, releaseDir };
+  return release;
 }
 
 async function start(releaseDir, opts) {
@@ -291,6 +343,7 @@ if (args.selfCheck) {
     tag: args.tag,
     port: args.port,
     skipPull: args.skipPull,
+    local: args.local,
     apiUrl: process.env.NINEROUTER_RELEASE_API || 'https://api.github.com/repos/' + repo + '/releases/latest',
     releaseBase: process.env.NINEROUTER_RELEASE_BASE || 'https://github.com/' + repo + '/releases/download',
   };
