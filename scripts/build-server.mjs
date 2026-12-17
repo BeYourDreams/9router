@@ -23,7 +23,8 @@
 
 import { cpus, freemem, totalmem } from "node:os";
 import { execSync } from "node:child_process";
-import { runNext } from "./spawn.mjs";
+import { fileURLToPath } from "node:url";
+import { run, runNext } from "./spawn.mjs";
 import { resolveDistDir, wantsSandbox, withoutSandbox } from "./dist-dir.mjs";
 import { portOccupied } from "./build-state.mjs";
 import { DEFAULT_PORT, resolvePort } from "./server-port.mjs";
@@ -117,6 +118,13 @@ if (isMain) {
     env.RUST_MIN_STACK = process.env.RUST_MIN_STACK || "16777216";
 console.log(`[build] capped: heap ${limits.heapMb}MB, ${limits.jobs} jobs (swap allowed; set NINEROUTER_BUILD_HEAP_MB/JOBS to override)`);
   }
+
+  // The subset icon font is a committed build input that nobody regenerates; stale
+  // subsets made newly-added icon ligatures render blank (combo move-to-top/bottom).
+  // Rebuild it from source every time; if tooling is missing (--omit=dev), keep the
+  // committed font and continue. ponytail: Upgrade: drop committed font, always regenerate.
+  const iconCode = await run(process.execPath, [fileURLToPath(new URL("./build-icon-font.mjs", import.meta.url))], env);
+  if (iconCode !== 0) console.warn(`[build] icon subset skipped (exit ${iconCode}); using committed src/app/fonts font`);
 
   console.log(`[build] next build → ${env.NEXT_DIST_DIR}${passthrough.length ? " " + passthrough.join(" ") : ""}`);
   const code = await runNext(["build", ...passthrough], env);
