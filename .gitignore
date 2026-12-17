@@ -126,3 +126,6 @@ tools/.capture-profiles/
 
 # Scratch captures from web-provider login debugging.
 /ling-capture-auto/
+
+# Local downloaded release artifacts
+/.releases/

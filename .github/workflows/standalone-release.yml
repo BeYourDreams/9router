@@ -1,0 +1,82 @@
+name: Build standalone artifact
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing vX.Y.Z tag to package"
+        required: true
+        type: string
+
+concurrency:
+  group: standalone-release-${{ github.repository }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref_name }}
+          fetch-depth: 1
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        # ponytail: package-lock.json is intentionally untracked; npm install is the repo existing CI path.
+        run: npm install --no-audit --no-fund
+
+      - name: Build standalone
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: Copy runtime files omitted by tracing
+        run: |
+          set -euo pipefail
+          mkdir -p .next/standalone/node_modules .next/standalone/src
+          for pkg in wreq-js playwright-core node-forge node-machine-id sql.js next undici; do
+            if [ -d "node_modules/$pkg" ]; then
+              cp -R "node_modules/$pkg" ".next/standalone/node_modules/"
+            fi
+          done
+          if [ -d src/mitm ]; then cp -R src/mitm .next/standalone/src/; fi
+
+      - name: Package artifact
+        env:
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSET="9router-standalone-${TAG}.tar.gz"
+          tar -czf "$ASSET" -C .next/standalone .
+          sha256sum "$ASSET" > "${ASSET}.sha256"
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSETS=(9router-standalone-*.tar.gz 9router-standalone-*.tar.gz.sha256)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --title "$TAG" \
+              --generate-notes
+          fi
+          gh release edit "$TAG" --latest
