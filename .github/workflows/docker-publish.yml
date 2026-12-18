@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - "v*"
+    # Four-part auto-increment tags are release markers only; the master build
+    # already produced the artifact, so do not trigger a second Docker build.
+    tags-ignore:
+      - "v*.*.*.*"
   workflow_dispatch:
     inputs:
       release_tag:

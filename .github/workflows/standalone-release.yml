@@ -2,13 +2,12 @@ name: Build standalone artifact
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [master]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing vX.Y.Z tag to package"
-        required: true
+        description: "Tag to package; leave empty to auto-increment on master"
+        required: false
         type: string
 
 concurrency:
@@ -28,8 +27,34 @@ jobs:
       - name: Check out release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref_name }}
-          fetch-depth: 1
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "release_tag must look like vX.Y.Z or vX.Y.Z.N: $tag" >&2
+              exit 1
+            fi
+            version="${tag#v}"
+          else
+            base=$(node -p "require('./package.json').version.split('.').slice(0,3).join('.')")
+            git fetch --tags --force
+            last=$(git tag -l "v${base}.*" --sort=-v:refname | head -n 1 | sed -E "s/^v${base}\.([0-9]+)$/\1/" | grep -E '^[0-9]+$' || true)
+            next=$(( ${last:-0} + 1 ))
+            version="${base}.${next}"
+            tag="v${version}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: $tag"
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -58,17 +83,28 @@ jobs:
 
       - name: Package artifact
         env:
-          TAG: ${{ inputs.release_tag || github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           ASSET="9router-standalone-${TAG}.tar.gz"
           tar -czf "$ASSET" -C .next/standalone .
           sha256sum "$ASSET" > "${ASSET}.sha256"
 
+      - name: Create and push tag
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag || github.ref_name }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           ASSETS=(9router-standalone-*.tar.gz 9router-standalone-*.tar.gz.sha256)
