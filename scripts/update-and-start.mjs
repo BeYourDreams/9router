@@ -4,7 +4,8 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -51,7 +52,7 @@ function repoFromRemote() {
   // origin first: only our own remote publishes the standalone artifact (see
   // .github/workflows/standalone-release.yml); upstream releases have no assets.
   for (const remote of ['origin', 'upstream']) {
-    const result = spawnSync('git', ['remote', 'get-url', remote], { cwd: PROJECT_ROOT, encoding: 'utf8' });
+    const result = spawnSync('git', ['remote', 'get-url', remote], { cwd: PROJECT_ROOT, encoding: 'utf8', windowsHide: true });
     if (result.status !== 0) continue;
     const match = result.stdout.trim().match(/(?:github\.com[:/])([^/]+)\/([^/.]+?)(?:\.git)?\/?$/);
     if (match) return match[1] + '/' + match[2];
@@ -60,7 +61,9 @@ function repoFromRemote() {
 }
 
 function git(args, cwd) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  // windowsHide: a console app spawned from the detached updater would open its
+  // own console window; the user asked for a silent background upgrade.
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout || '').trim();
     throw new Error('git ' + args.join(' ') + ' failed' + (detail ? ':\n' + detail : ''));
@@ -114,7 +117,24 @@ async function latestTag(opts) {
 async function download(url, destination, kind) {
   const response = await fetch(url, { headers: authHeaders(kind) });
   if (!response.ok) throw new Error('Download failed (' + response.status + '): ' + url);
-  writeFileSync(destination, Buffer.from(await response.arrayBuffer()));
+  const total = Number(response.headers.get('content-length')) || 0;
+  const out = createWriteStream(destination);
+  const finished = once(out, 'finish');
+  let seen = 0;
+  try {
+    for await (const chunk of response.body) {
+      seen += chunk.length;
+      if (!out.write(chunk)) await once(out, 'drain');
+      if (seen % (10 * 1024 * 1024) < chunk.length) {
+        console.log('[9router] downloaded ' + (seen / 1048576).toFixed(0) + ' / ' + (total ? (total / 1048576).toFixed(0) : '?') + ' MB');
+      }
+    }
+    out.end();
+    await finished;
+  } catch (error) {
+    out.destroy();
+    throw error;
+  }
 }
 
 function verifyChecksum(archive, checksumFile, expectedAsset) {
@@ -135,9 +155,10 @@ const RELEASE_BASES = [
 ];
 
 function releaseBases(opts) {
-  // `--direct` (and the env override) intentionally ignores the mirrors: a slow
-  // direct GitHub download runs in the background instead of blocking startup.
-  if (process.env.NINEROUTER_RELEASE_BASE || opts.direct) return [opts.releaseBase];
+  if (process.env.NINEROUTER_RELEASE_BASE) return [opts.releaseBase];
+  if (opts.direct) return [opts.releaseBase];
+  // Mirrors first: direct github.com times out where it is blocked, and the
+  // mirrors serve byte-identical assets (the sha256 check still gates them).
   return RELEASE_BASES.map((prefix) => prefix + opts.repo + '/releases/download');
 }
 
@@ -336,7 +357,7 @@ function spawnBackgroundUpdate(opts) {
   const logPath = join(releasesDir, 'background-update.log');
   const logFd = openSync(logPath, 'a');
   const current = currentRelease(releasesDir);
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--update-only', '--direct', '--yes', '--repo', opts.repo], {
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--update-only', '--yes', '--repo', opts.repo], {
     cwd: opts.projectRoot,
     env: {
       ...process.env,
@@ -348,7 +369,7 @@ function spawnBackgroundUpdate(opts) {
     windowsHide: true,
   });
   child.unref();
-  console.log('[9router] background direct update started (log: ' + logPath + ')');
+  console.log('[9router] background update started, silent (log: ' + logPath + ')');
 }
 
 async function selfCheck() {
