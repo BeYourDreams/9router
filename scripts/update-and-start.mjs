@@ -4,7 +4,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -20,12 +20,16 @@ const FALLBACK_PORT = 20127;
 const assetName = (tag) => '9router-standalone-' + tag + '.tar.gz';
 
 function parseArgs(argv) {
-  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false };
+  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false, backgroundUpdate: false, updateOnly: false, direct: false, yes: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') out.check = true;
     else if (arg === '--self-check') out.selfCheck = true;
     else if (arg === '--skip-pull') out.skipPull = true;
+    else if (arg === '--background-update') out.backgroundUpdate = true;
+    else if (arg === '--update-only') out.updateOnly = true;
+    else if (arg === '--direct') out.direct = true;
+    else if (arg === '--yes' || arg === '-y') out.yes = true;
     else if (arg === '--tag' || arg === '--port' || arg === '--repo') {
       const value = argv[++i];
       if (!value) throw new Error(arg + ' needs a value');
@@ -131,7 +135,9 @@ const RELEASE_BASES = [
 ];
 
 function releaseBases(opts) {
-  if (process.env.NINEROUTER_RELEASE_BASE) return [opts.releaseBase];
+  // `--direct` (and the env override) intentionally ignores the mirrors: a slow
+  // direct GitHub download runs in the background instead of blocking startup.
+  if (process.env.NINEROUTER_RELEASE_BASE || opts.direct) return [opts.releaseBase];
   return RELEASE_BASES.map((prefix) => prefix + opts.repo + '/releases/download');
 }
 
@@ -175,8 +181,13 @@ async function fetchArtifact(opts, releasesDir, tag, attempt) {
     mkdirSync(out);
     await run('tar', ['-xzf', asset, '-C', 'out'], { cwd: tmp });
     if (!existsSync(join(out, 'custom-server.js'))) throw new Error('Artifact has no custom-server.js');
-    rmSync(releaseDir, { recursive: true, force: true });
-    renameSync(out, releaseDir);
+    // Never delete the directory the live server is running from.
+    if (process.env.NINEROUTER_ACTIVE_RELEASE_DIR && resolve(process.env.NINEROUTER_ACTIVE_RELEASE_DIR) === resolve(releaseDir)) {
+      console.log('[9router] active release is ' + tag + '; leaving it in place');
+    } else {
+      rmSync(releaseDir, { recursive: true, force: true });
+      renameSync(out, releaseDir);
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -185,8 +196,13 @@ async function fetchArtifact(opts, releasesDir, tag, attempt) {
 
 async function applyUpdate(opts, releasesDir, tag, attempt) {
   console.log('[9router] update attempt ' + attempt + '/3');
-  git(['fetch', '--tags', '--prune'], opts.projectRoot);
-  git(['pull', '--ff-only'], opts.projectRoot);
+  try {
+    git(['fetch', '--tags', '--prune'], opts.projectRoot);
+    git(['pull', '--ff-only'], opts.projectRoot);
+  } catch (error) {
+    if (!opts.updateOnly) throw error;
+    console.warn('[9router] background git sync skipped: ' + error.message);
+  }
   return fetchArtifact(opts, releasesDir, tag, attempt);
 }
 
@@ -233,7 +249,7 @@ async function update(opts) {
     const release = previous ?? await tryArtifact(opts, releasesDir, latest);
     return finishUpdate(release, opts, releasesDir);
   }
-  if (!await confirmUpdate(latest, previous?.tag || 'none')) {
+  if (!opts.yes && !await confirmUpdate(latest, previous?.tag || 'none')) {
     if (!previous) throw new Error('update declined and no previous release is available');
     console.log('[9router] update skipped; using ' + previous.tag);
     return finishUpdate(previous, opts, releasesDir);
@@ -313,6 +329,26 @@ async function waitHealthy(port, version, child, output) {
     await new Promise((done) => setTimeout(done, 250));
   }
   throw new Error('self-check server did not become healthy (' + version + '):\n' + output());
+}
+
+function spawnBackgroundUpdate(opts) {
+  const releasesDir = join(opts.projectRoot, '.releases');
+  const logPath = join(releasesDir, 'background-update.log');
+  const logFd = openSync(logPath, 'a');
+  const current = currentRelease(releasesDir);
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--update-only', '--direct', '--yes', '--repo', opts.repo], {
+    cwd: opts.projectRoot,
+    env: {
+      ...process.env,
+      NINEROUTER_BACKGROUND_UPDATE: '1',
+      NINEROUTER_ACTIVE_RELEASE_DIR: current ? current.releaseDir : '',
+    },
+    detached: true,
+    stdio: ['ignore', logFd, logFd],
+    windowsHide: true,
+  });
+  child.unref();
+  console.log('[9router] background direct update started (log: ' + logPath + ')');
 }
 
 async function selfCheck() {
@@ -436,14 +472,35 @@ if (args.selfCheck) {
   const repo = args.repo || repoFromRemote();
   const opts = {
     projectRoot: PROJECT_ROOT,
+    repo,
     tag: args.tag,
     port: args.port,
     skipPull: args.skipPull,
     check: args.check,
+    yes: args.yes,
+    direct: args.direct,
+    updateOnly: args.updateOnly,
     apiUrl: process.env.NINEROUTER_RELEASE_API || 'https://api.github.com/repos/' + repo + '/releases/latest',
     releaseBase: process.env.NINEROUTER_RELEASE_BASE || 'https://github.com/' + repo + '/releases/download',
   };
-  const result = await update(opts);
-  if (!args.check) await start(result.releaseDir, opts);
-  else console.log('[9router] check ok: ' + result.tag);
+  if (args.updateOnly) {
+    const release = await update(opts);
+    console.log('[9router] background update ready: ' + release.tag);
+  } else if (args.backgroundUpdate) {
+    const releasesDir = join(PROJECT_ROOT, '.releases');
+    const current = currentRelease(releasesDir);
+    if (current) {
+      // Start the local build immediately; let the slow direct download run detached.
+      spawnBackgroundUpdate(opts);
+      await start(current.releaseDir, opts);
+    } else {
+      console.log('[9router] no local release yet; downloading before first start...');
+      const release = await update({ ...opts, yes: true });
+      await start(release.releaseDir, opts);
+    }
+  } else {
+    const result = await update(opts);
+    if (!args.check) await start(result.releaseDir, opts);
+    else console.log('[9router] check ok: ' + result.tag);
+  }
 }
