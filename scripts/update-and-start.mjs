@@ -4,7 +4,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
@@ -162,6 +162,25 @@ function releaseBases(opts) {
   return RELEASE_BASES.map((prefix) => prefix + opts.repo + '/releases/download');
 }
 
+// Turbopack's standalone output keeps serverExternalPackages aliases as symlinks
+// under .next/node_modules. Windows System32 bsdtar extracts them as reparse
+// points whose target cannot be read (EPERM), so every external import fails
+// ("Cannot find module 'undici-<hash>'"). Replace each link with a real copy.
+function materializeAliasLinks(dir) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const target = resolve(dir, readlinkSync(entryPath));
+      if (!existsSync(target)) continue;
+      unlinkSync(entryPath);
+      cpSync(target, entryPath, { recursive: true });
+    } else if (entry.isDirectory() && entry.name.startsWith('@')) {
+      materializeAliasLinks(entryPath);
+    }
+  }
+}
+
 function currentRelease(releasesDir) {
   const marker = join(releasesDir, '.current');
   if (!existsSync(marker)) return null;
@@ -301,6 +320,7 @@ async function start(releaseDir, opts) {
     return;
   }
 
+  materializeAliasLinks(join(releaseDir, '.next', 'node_modules'));
   console.log('[9router] starting http://localhost:' + port + ' from ' + releaseDir);
   await run(process.execPath, ['custom-server.js'], {
     cwd: releaseDir,
@@ -378,6 +398,17 @@ async function selfCheck() {
   const tag = 'v0.0.1-selfcheck';
   const payload = join(root, 'payload');
   mkdirSync(payload);
+  // Exercise the alias symlink that Windows bsdtar breaks on extraction.
+  let aliasLinked = false;
+  try {
+    mkdirSync(join(payload, 'node_modules', 'foo'), { recursive: true });
+    writeFileSync(join(payload, 'node_modules', 'foo', 'index.js'), "module.exports = 'ok';\n");
+    mkdirSync(join(payload, '.next', 'node_modules'), { recursive: true });
+    symlinkSync('../../node_modules/foo', join(payload, '.next', 'node_modules', 'foo-alias'), 'dir');
+    aliasLinked = true;
+  } catch {
+    console.log('[9router] self-check: cannot create symlinks here; skipping alias check');
+  }
   const server = (version) => [
     "const http = require('http');",
     'http.createServer((req, res) => {',
@@ -461,6 +492,9 @@ async function selfCheck() {
     const accepted = await launch('y\n');
     await waitHealthy(accepted.port, 'new', accepted.child, accepted.output);
     if (marker() !== tag) throw new Error('accepted update did not switch the version marker');
+    if (aliasLinked && lstatSync(join(root, '.releases', tag, '.next', 'node_modules', 'foo-alias')).isSymbolicLink()) {
+      throw new Error('release alias symlink was not materialized');
+    }
     if (!accepted.output().includes('update attempt 3/3')) throw new Error('retry limit was not reached');
     await stopChild(accepted.child);
     console.log('[9router] self-check: 3 attempts then new release');
