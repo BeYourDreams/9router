@@ -9,8 +9,8 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { SANDBOX_DIST_DIR } from './dist-dir.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
@@ -20,11 +20,10 @@ const FALLBACK_PORT = 20127;
 const assetName = (tag) => '9router-standalone-' + tag + '.tar.gz';
 
 function parseArgs(argv) {
-  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false, local: false };
+  const out = { tag: '', port: '', repo: '', check: false, selfCheck: false, skipPull: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') out.check = true;
-    else if (arg === '--local') out.local = true;
     else if (arg === '--self-check') out.selfCheck = true;
     else if (arg === '--skip-pull') out.skipPull = true;
     else if (arg === '--tag' || arg === '--port' || arg === '--repo') {
@@ -123,25 +122,55 @@ function verifyChecksum(archive, checksumFile, expectedAsset) {
   if (expected !== actual) throw new Error('SHA-256 mismatch: expected ' + expected + ', got ' + actual);
 }
 
-async function fetchArtifact(opts, releasesDir) {
-  const tag = await latestTag(opts);
+// ponytail: GitHub assets are identical on every mirror; sha256 still verifies them.
+// Ceiling: a mirror serving stale bytes fails the checksum instead of being trusted.
+const RELEASE_BASES = [
+  'https://gh-proxy.com/https://github.com/',
+  'https://ghproxy.net/https://github.com/',
+  'https://github.com/',
+];
+
+function releaseBases(opts) {
+  if (process.env.NINEROUTER_RELEASE_BASE) return [opts.releaseBase];
+  return RELEASE_BASES.map((prefix) => prefix + opts.repo + '/releases/download');
+}
+
+function currentRelease(releasesDir) {
+  const marker = join(releasesDir, '.current');
+  if (!existsSync(marker)) return null;
+  const tag = readFileSync(marker, 'utf8').trim();
+  if (!tag) return null;
+  const releaseDir = join(releasesDir, tag.replace(/[\\/]/g, '_'));
+  return existsSync(join(releaseDir, 'custom-server.js')) ? { tag, releaseDir } : null;
+}
+
+async function confirmUpdate(latest, current) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await Promise.race([rl.question('[9router] update available: ' + latest + ' (current: ' + current + '). Apply? [y/N] '), new Promise((done) => process.stdin.once('end', () => done('')))]);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
+async function fetchArtifact(opts, releasesDir, tag, attempt) {
   const releaseDir = join(releasesDir, tag.replace(/[\\/]/g, '_'));
   if (existsSync(join(releaseDir, 'custom-server.js'))) {
     console.log('[9router] artifact already downloaded: ' + tag);
     return { tag, releaseDir };
   }
-
+  const bases = releaseBases(opts);
+  const base = bases[(attempt - 1) % bases.length] + '/' + encodeURIComponent(tag);
   const asset = assetName(tag);
   const tmp = mkdtempSync(join(releasesDir, '.tmp-'));
-  console.log('[9router] downloading ' + asset + '...');
+  console.log('[9router] downloading ' + asset + ' via ' + new URL(base).host + '...');
   try {
     const archive = join(tmp, asset);
     const checksum = join(tmp, asset + '.sha256');
-    const base = opts.releaseBase + '/' + encodeURIComponent(tag);
     await download(base + '/' + encodeURIComponent(asset), archive, 'asset');
     await download(base + '/' + encodeURIComponent(asset + '.sha256'), checksum, 'asset');
     verifyChecksum(archive, checksum, asset);
-
     const out = join(tmp, 'out');
     mkdirSync(out);
     await run('tar', ['-xzf', asset, '-C', 'out'], { cwd: tmp });
@@ -154,65 +183,76 @@ async function fetchArtifact(opts, releasesDir) {
   return { tag, releaseDir };
 }
 
-// Fallback for when no CI artifact exists for this checkout: build from source,
-// reusing the sandbox dist dir so Turbopack's cache survives between runs.
-// ponytail: the release dir resolves node_modules by walking up to the repo, like
-// .next/standalone does; the tar artifact vendors them (see the release workflow).
-// Ceiling: moving .releases outside the project root breaks it - vendor them here.
-async function buildLocal(opts, releasesDir) {
-  // A dirty tree is untracked by any tag, so it always rebuilds into one scratch dir.
-  const dirty = git(['status', '--porcelain'], opts.projectRoot) ? '-dirty' : '';
-  const tag = 'local-' + git(['rev-parse', '--short', 'HEAD'], opts.projectRoot) + dirty;
-  const releaseDir = join(releasesDir, tag);
-  // Same "page loads but all JS 404s" guard start-server.mjs uses.
-  const complete = (dir) => existsSync(join(dir, 'custom-server.js')) && existsSync(join(dir, SANDBOX_DIST_DIR, 'static'));
-  if (!dirty && complete(releaseDir)) {
-    console.log('[9router] local build already present: ' + tag);
-    return { tag, releaseDir };
-  }
+async function applyUpdate(opts, releasesDir, tag, attempt) {
+  console.log('[9router] update attempt ' + attempt + '/3');
+  git(['fetch', '--tags', '--prune'], opts.projectRoot);
+  git(['pull', '--ff-only'], opts.projectRoot);
+  return fetchArtifact(opts, releasesDir, tag, attempt);
+}
 
-  console.log('[9router] building ' + tag + ' from source into ' + SANDBOX_DIST_DIR + '...');
-  await run(process.execPath, [join(opts.projectRoot, 'scripts', 'build-server.mjs')], {
-    cwd: opts.projectRoot,
-    env: { ...process.env, NEXT_DIST_DIR: SANDBOX_DIST_DIR, NEXT_TELEMETRY_DISABLED: '1' },
-  });
-
-  const standalone = join(opts.projectRoot, SANDBOX_DIST_DIR, 'standalone');
-  if (!existsSync(join(standalone, 'custom-server.js'))) {
-    throw new Error('local build produced no ' + SANDBOX_DIST_DIR + '/standalone/custom-server.js');
+async function tryArtifact(opts, releasesDir, tag) {
+  let last;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await fetchArtifact(opts, releasesDir, tag, attempt);
+    } catch (error) {
+      last = error;
+    }
   }
-  rmSync(releaseDir, { recursive: true, force: true });
-  mkdirSync(releaseDir, { recursive: true });
-  cpSync(standalone, releaseDir, { recursive: true, force: true });
-  return { tag, releaseDir };
+  throw last;
+}
+
+function finishUpdate(release, opts, releasesDir) {
+  const envFile = join(opts.projectRoot, '.env');
+  if (existsSync(envFile)) cpSync(envFile, join(release.releaseDir, '.env'), { force: true });
+  writeFileSync(join(releasesDir, '.current'), release.tag + '\n');
+  console.log('[9router] ready: ' + release.tag + ' -> ' + release.releaseDir);
+  return release;
 }
 
 async function update(opts) {
-  if (!opts.skipPull) {
-    console.log('[9router] fetching latest source...');
-    git(['fetch', '--tags', '--prune'], opts.projectRoot);
-    git(['pull', '--ff-only'], opts.projectRoot);
-  }
-
   const releasesDir = join(opts.projectRoot, '.releases');
   mkdirSync(releasesDir, { recursive: true });
-
-  let release = null;
-  if (!opts.local) {
+  const previous = currentRelease(releasesDir);
+  let latest = null;
+  if (!opts.skipPull) {
     try {
-      release = await fetchArtifact(opts, releasesDir);
+      latest = await latestTag(opts);
     } catch (error) {
-      console.log('[9router] no release artifact (' + error.message + '); building from source.');
+      if (!previous) throw error;
+      console.warn('[9router] cannot check for updates (' + error.message + '); using ' + previous.tag);
     }
   }
-  if (!release) release = await buildLocal(opts, releasesDir);
-
-  const { tag, releaseDir } = release;
-  const envFile = join(opts.projectRoot, '.env');
-  if (existsSync(envFile)) cpSync(envFile, join(releaseDir, '.env'), { force: true });
-  writeFileSync(join(releasesDir, '.current'), tag + '\n');
-  console.log('[9router] ready: ' + tag + ' -> ' + releaseDir);
-  return release;
+  if (opts.check) {
+    console.log('[9router] ' + (latest && previous?.tag !== latest
+      ? 'update available: ' + latest + ' (current: ' + (previous?.tag || 'none') + ')'
+      : 'up to date: ' + (previous?.tag || latest)));
+    return previous ?? tryArtifact(opts, releasesDir, latest);
+  }
+  if (opts.skipPull || !latest || previous?.tag === latest) {
+    const release = previous ?? await tryArtifact(opts, releasesDir, latest);
+    return finishUpdate(release, opts, releasesDir);
+  }
+  if (!await confirmUpdate(latest, previous?.tag || 'none')) {
+    if (!previous) throw new Error('update declined and no previous release is available');
+    console.log('[9router] update skipped; using ' + previous.tag);
+    return finishUpdate(previous, opts, releasesDir);
+  }
+  let release = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      release = await applyUpdate(opts, releasesDir, latest, attempt);
+      break;
+    } catch (error) {
+      console.warn('[9router] update attempt ' + attempt + '/3 failed: ' + error.message);
+    }
+  }
+  if (!release) {
+    if (!previous) throw new Error('update failed after 3 attempts and no previous release is available');
+    console.log('[9router] update failed after 3 attempts; using ' + previous.tag);
+    release = previous;
+  }
+  return finishUpdate(release, opts, releasesDir);
 }
 
 async function start(releaseDir, opts) {
@@ -246,12 +286,12 @@ async function freePort() {
   return port;
 }
 
-async function healthOk(port) {
+async function healthOk(port, version) {
   try {
     const response = await fetch('http://127.0.0.1:' + port + '/api/health');
     if (!response.ok) return false;
     const data = await response.json();
-    return data.selfCheck === true;
+    return data.selfCheck === true && (!version || data.version === version);
   } catch {
     return false;
   }
@@ -266,24 +306,53 @@ async function stopChild(child) {
   ]);
 }
 
+async function waitHealthy(port, version, child, output) {
+  for (let i = 0; i < 80; i++) {
+    if (await healthOk(port, version)) return;
+    if (child.exitCode !== null || child.signalCode !== null) break;
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  throw new Error('self-check server did not become healthy (' + version + '):\n' + output());
+}
+
 async function selfCheck() {
   const root = mkdtempSync(join(tmpdir(), '9router-launcher-'));
+  const oldTag = 'v0.0.0-selfcheck';
+  const tag = 'v0.0.1-selfcheck';
   const payload = join(root, 'payload');
-  const tag = 'v0.0.0-selfcheck';
-  const asset = assetName(tag);
   mkdirSync(payload);
-  writeFileSync(join(payload, 'custom-server.js'), [
+  const server = (version) => [
     "const http = require('http');",
     'http.createServer((req, res) => {',
-    "  if (req.url === '/api/health') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true, selfCheck: true })); }",
+    "  if (req.url === '/api/health') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true, selfCheck: true, version: '" + version + "' })); }",
     "  else res.end('ok');",
     "}).listen(Number(process.env.PORT), process.env.HOSTNAME || '127.0.0.1');",
     '',
-  ].join('\n'));
-  await run('tar', ['-czf', asset, '-C', 'payload', '.'], { cwd: root });
-  const hash = createHash('sha256').update(readFileSync(join(root, asset))).digest('hex');
-  writeFileSync(join(root, asset + '.sha256'), hash + '  ' + asset + '\n');
+  ].join('\n');
+  for (const [version, name] of [['old', oldTag], ['new', tag]]) {
+    writeFileSync(join(payload, 'custom-server.js'), server(version));
+    const asset = assetName(name);
+    await run('tar', ['-czf', asset, '-C', payload, '.'], { cwd: root });
+    writeFileSync(join(root, asset + '.sha256'), createHash('sha256').update(readFileSync(join(root, asset))).digest('hex') + '  ' + asset + '\n');
+  }
 
+  const bare = join(root, 'origin.git');
+  git(['init', '--bare', '-q', bare], root);
+  git(['init', '-q'], root);
+  git(['config', 'user.email', 'selfcheck@example.com'], root);
+  git(['config', 'user.name', 'selfcheck'], root);
+  git(['commit', '--allow-empty', '-qm', 'init'], root);
+  git(['remote', 'add', 'origin', bare], root);
+  git(['push', '-q', '-u', 'origin', 'HEAD'], root);
+
+  const oldRelease = join(root, '.releases', oldTag);
+  mkdirSync(oldRelease, { recursive: true });
+  writeFileSync(join(payload, 'custom-server.js'), server('old'));
+  cpSync(join(payload, 'custom-server.js'), join(oldRelease, 'custom-server.js'));
+  writeFileSync(join(root, '.releases', '.current'), oldTag + '\n');
+
+  let assetFails = 2;
+  let alwaysFail = false;
   const mock = createServer((req, res) => {
     if (req.url === '/latest') {
       res.setHeader('content-type', 'application/json');
@@ -293,41 +362,68 @@ async function selfCheck() {
     const name = decodeURIComponent((req.url || '').split('/').pop() || '');
     const file = join(root, name);
     if (!name.startsWith('9router-standalone-') || !existsSync(file)) { res.statusCode = 404; res.end(); return; }
+    if (name.endsWith('.tar.gz') && (alwaysFail || assetFails-- > 0)) { res.statusCode = 503; res.end(); return; }
     res.end(readFileSync(file));
   });
   await new Promise((done) => mock.listen(0, '127.0.0.1', done));
   const base = 'http://127.0.0.1:' + mock.address().port;
-  const port = await freePort();
 
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--skip-pull', '--repo', 'test/repo', '--port', String(port)], {
-    cwd: root,
-    env: {
-      ...process.env,
-      NINEROUTER_PROJECT_ROOT: root,
-      NINEROUTER_RELEASE_API: base + '/latest',
-      NINEROUTER_RELEASE_BASE: base + '/download',
-      NINEROUTER_UPDATE_NO_TOKEN: '1',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-  });
-  let output = '';
-  child.stdout.on('data', (chunk) => { output += chunk; });
-  child.stderr.on('data', (chunk) => { output += chunk; });
+  const launch = async (input) => {
+    const port = await freePort();
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--repo', 'test/repo', '--port', String(port)], {
+      cwd: root,
+      env: {
+        ...process.env,
+        NINEROUTER_PROJECT_ROOT: root,
+        NINEROUTER_RELEASE_API: base + '/latest',
+        NINEROUTER_RELEASE_BASE: base + '/download',
+        NINEROUTER_UPDATE_NO_TOKEN: '1',
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let text = '';
+    child.stdout.on('data', (chunk) => { text += chunk; });
+    child.stderr.on('data', (chunk) => { text += chunk; });
+    child.stdin.end(input);
+    return { child, port, output: () => text };
+  };
+  const marker = () => readFileSync(join(root, '.releases', '.current'), 'utf8').trim();
 
   try {
-    let ok = false;
-    for (let i = 0; i < 60; i++) {
-      if (await healthOk(port)) { ok = true; break; }
-      if (child.exitCode !== null || child.signalCode !== null) break;
-      await new Promise((done) => setTimeout(done, 250));
-    }
-    if (!ok) throw new Error('self-check server did not become healthy:\n' + output);
-    const current = readFileSync(join(root, '.releases', '.current'), 'utf8').trim();
-    if (current !== tag) throw new Error('self-check version marker is ' + current);
+    const declined = await launch('n\n');
+    await waitHealthy(declined.port, 'old', declined.child, declined.output);
+    if (marker() !== oldTag) throw new Error('declined update changed the version marker');
+    await stopChild(declined.child);
+    const eof = await launch('');
+    await waitHealthy(eof.port, 'old', eof.child, eof.output);
+    await stopChild(eof.child);
+    console.log('[9router] self-check: closed stdin keeps old release');
+    console.log('[9router] self-check: decline keeps old release');
+
+    const accepted = await launch('y\n');
+    await waitHealthy(accepted.port, 'new', accepted.child, accepted.output);
+    if (marker() !== tag) throw new Error('accepted update did not switch the version marker');
+    if (!accepted.output().includes('update attempt 3/3')) throw new Error('retry limit was not reached');
+    await stopChild(accepted.child);
+    console.log('[9router] self-check: 3 attempts then new release');
+
+    rmSync(join(root, '.releases', tag), { recursive: true, force: true });
+    rmSync(join(root, '.releases', '.current'), { force: true });
+    alwaysFail = true;
+    const failed = await launch('y\n');
+    const code = await new Promise((done) => failed.child.once('exit', done));
+    if (code === 0 || existsSync(join(root, '.releases', '.current'))) throw new Error('failed update without an old release should error');
+    if (!failed.output().includes('no previous release')) throw new Error(failed.output());
+    console.log('[9router] self-check: failure without old release errors');
+    writeFileSync(join(root, '.releases', '.current'), oldTag + '\n');
+    const fallback = await launch('y\n');
+    await waitHealthy(fallback.port, 'old', fallback.child, fallback.output);
+    if (marker() !== oldTag || !fallback.output().includes('update failed after 3 attempts')) throw new Error(fallback.output());
+    await stopChild(fallback.child);
+    console.log('[9router] self-check: failed update keeps old release');
     console.log('[9router] self-check ok');
   } finally {
-    await stopChild(child);
     await new Promise((done) => mock.close(done));
     rmSync(root, { recursive: true, force: true });
   }
@@ -343,7 +439,7 @@ if (args.selfCheck) {
     tag: args.tag,
     port: args.port,
     skipPull: args.skipPull,
-    local: args.local,
+    check: args.check,
     apiUrl: process.env.NINEROUTER_RELEASE_API || 'https://api.github.com/repos/' + repo + '/releases/latest',
     releaseBase: process.env.NINEROUTER_RELEASE_BASE || 'https://github.com/' + repo + '/releases/download',
   };
