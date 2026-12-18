@@ -8,7 +8,9 @@ import { unavailableResponse } from "../utils/error.js";
 import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { parseModel } from "./model.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
-import { peekStreamForContent, reconstructStream, isNoRetryFinish } from "./emptyFailover.js";
+import { peekStreamForContent, reconstructStream, isNoRetryFinish, inspectSSELine } from "./emptyFailover.js";
+import { parseSSELine, buildStreamErrorBytes } from "../utils/streamHelpers.js";
+import { FORMATS } from "../translator/formats.js";
 import {
   getStickyComboModel,
   setStickyComboModel,
@@ -92,6 +94,165 @@ async function peekComboResponse(result, log) {
   return { outcome: peeked.outcome, finishReason: peeked.finishReason, timedOut: peeked.timedOut, response };
 }
 
+// One SSE event block (client format), classified for the early-failover splice:
+//   known   — a format inspectSSELine can read; an unknown client format never
+//             reports content, so its bytes must never be held back.
+//   content — assistant output (same rule as the peek: text / tool calls, not reasoning).
+//   error   — the terminal error frame streamingHandler appends after HTTP 200.
+//   claude  — Anthropic Messages frame shape (for the error frame we may emit).
+function classifyComboEvent(block) {
+  let known = false, content = false, error = false, claude = false, message = null;
+  if (/^event: error\s*$/m.test(block)) error = true;
+  if (/^event: (message_start|content_block_start)\s*$/m.test(block)) { known = true; claude = true; }
+  for (const line of block.split("\n")) {
+    const parsed = parseSSELine(line);
+    if (!parsed) continue;
+    if (parsed.error) { error = true; message = parsed.error.message || message; }
+    if (parsed.type === "error" || parsed.type === "response.failed") error = true;
+    if (Array.isArray(parsed.choices)) known = true;
+    const type = typeof parsed.type === "string" ? parsed.type : "";
+    if (type.startsWith("message_") || type.startsWith("content_block_")) { known = true; claude = true; }
+    if (type.startsWith("response.")) known = true;
+    if (inspectSSELine(line).content) content = true;
+  }
+  return { known, content, error, claude, message };
+}
+
+// A member committed fail-open at the peek deadline has delivered no client content
+// yet. If it now dies before the first content frame — the stall watchdog's 504
+// terminal frame, or a stream error — continue the combo on the next candidate in
+// the same SSE response instead of handing the client an error. Bytes already
+// forwarded cannot be retracted, so after the first content frame the stream is
+// passed through untouched.
+function spliceEarlyFailover(response, { body, rotatedModels, index, comboName, log, handleSingleModel }) {
+  const enc = new TextEncoder();
+  let reader = response.body.getReader();
+  let idx = index;
+  let buf = "";
+  let decoder = new TextDecoder();
+  let held = [];            // complete events not yet sent to the client
+  let mode = "decide";      // decide → intercept | passthrough
+  let format = FORMATS.OPENAI;
+
+  const nextCandidate = async () => {
+    for (let j = idx + 1; j < rotatedModels.length; j++) {
+      const modelStr = rotatedModels[j];
+      if (isModelInCooldown(comboName, modelStr)) continue;
+      log.info("COMBO", `Trying model ${j + 1}/${rotatedModels.length}: ${modelStr}`);
+      let result;
+      try {
+        result = await handleSingleModel(body, modelStr);
+      } catch (err) {
+        log.warn("COMBO", `Model ${modelStr} failed (${err?.message || err}) after early stream failure, trying next`);
+        continue;
+      }
+      if (!result.ok) {
+        if (PARK_STATUSES.has(result.status)) {
+          setModelCooldown(comboName, modelStr, getUnavailableUntil(DEFAULT_MODEL_COOLDOWN_MS));
+        }
+        log.warn("COMBO", `Model ${modelStr} failed (${result.status}) after early stream failure, trying next`);
+        continue;
+      }
+      let peeked;
+      try {
+        peeked = await peekComboResponse(result, log);
+      } catch {
+        continue;
+      }
+      if (!peeked) continue; // non-SSE body cannot be spliced into an SSE stream
+      if (peeked.outcome === "empty" && !isNoRetryFinish(peeked.finishReason) && j < rotatedModels.length - 1) {
+        log.warn("COMBO", `Model ${modelStr} returned empty (${peeked.finishReason || "no-content"}) — falling through to next candidate`);
+        peeked.response.body?.cancel?.().catch(() => {});
+        continue;
+      }
+      idx = j;
+      return peeked.response;
+    }
+    return null;
+  };
+
+  // Adopt the next candidate's stream; false when the combo is exhausted (the
+  // terminal error frame is then sent to the client).
+  const switchToNext = async (controller, reason) => {
+    const next = await nextCandidate();
+    if (!next) {
+      controller.enqueue(buildStreamErrorBytes(504, reason, format));
+      controller.close();
+      return false;
+    }
+    reader = next.body.getReader();
+    buf = "";
+    decoder = new TextDecoder();
+    held = [];
+    return true;
+  };
+
+  // Pull-driven so backpressure reaches upstream: each pull yields at most one
+  // enqueue. While intercepting, argument frames are held until an event proves
+  // the member is alive with content (forward) or dead (fail over).
+  const stream = new ReadableStream({
+    async pull(controller) {
+      for (;;) {
+        if (mode !== "passthrough") {
+          const cut = buf.indexOf("\n\n");
+          if (cut !== -1) {
+            const block = buf.slice(0, cut + 2);
+            buf = buf.slice(cut + 2);
+            const cls = classifyComboEvent(block);
+            if (mode === "decide") {
+              mode = cls.known || cls.error ? "intercept" : "passthrough";
+              if (cls.claude) format = FORMATS.CLAUDE;
+            }
+            if (mode === "passthrough") {
+              controller.enqueue(enc.encode(block + buf));
+              buf = "";
+              return;
+            }
+            if (cls.error) {
+              held = [];
+              if (!(await switchToNext(controller, cls.message || "stream failed"))) return;
+              continue;
+            }
+            if (cls.content) {
+              controller.enqueue(enc.encode(held.join("") + block + buf));
+              held = [];
+              buf = "";
+              mode = "passthrough";
+              return;
+            }
+            held.push(block);
+            continue;
+          }
+        }
+        let chunk;
+        try {
+          chunk = await reader.read();
+        } catch (err) {
+          if (mode === "passthrough") { controller.error(err); return; }
+          if (!(await switchToNext(controller, err?.message || "stream failed"))) return;
+          continue;
+        }
+        if (chunk.done) {
+          const tail = held.join("") + buf + decoder.decode();
+          held = [];
+          buf = "";
+          if (tail) controller.enqueue(enc.encode(tail));
+          controller.close();
+          return;
+        }
+        if (mode === "passthrough") {
+          controller.enqueue(enc.encode(decoder.decode(chunk.value, { stream: true })));
+          return;
+        }
+        buf += decoder.decode(chunk.value, { stream: true });
+      }
+    },
+    cancel(reason) {
+      reader.cancel(reason).catch(() => {});
+    },
+  });
+  return new Response(stream, { status: response.status, headers: response.headers });
+}
 // Hard capabilities = input modalities; missing one drops request data (e.g. image
 // stripped). Must be prioritized. Soft (e.g. search) only degrades a feature.
 const HARD_CAPS = new Set(["vision", "pdf", "audioInput", "videoInput"]);
@@ -760,6 +921,12 @@ export async function handleComboChat({
 
         if (peeked.outcome === "content") {
           log.info("COMBO", `Model ${modelStr} succeeded${peeked.timedOut ? " (peek deadline; committed)" : ""}`);
+          // Fail-open commit: no content on the wire yet. If this member dies before
+          // its first content frame, keep trying the remaining candidates inside the
+          // same SSE response instead of surfacing a dead-stream error.
+          if (peeked.timedOut && i < rotatedModels.length - 1) {
+            return spliceEarlyFailover(peeked.response, { body, rotatedModels, index: i, comboName, log, handleSingleModel });
+          }
           return peeked.response;
         }
 
