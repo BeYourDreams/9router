@@ -208,7 +208,7 @@ describe("restoreConfigFromGist", () => {
       }),
     );
     const res = await restoreConfigFromGist({ settings: { ...WITH_TOKEN, gistSyncId: "g1", gistSyncIntervalMinutes: 15 } });
-    expect(res).toEqual({ ok: true, file: "9router-config.json" });
+    expect(res).toEqual({ ok: true, file: "9router-config.json", gistId: "g1" });
     expect(h.fetch.mock.calls[0][0]).toBe("https://api.github.com/gists/g1");
     expect(h.fetch.mock.calls[0][1].signal instanceof AbortSignal).toBe(true);
     const payload = h.importDb.mock.calls[0][0];
@@ -223,8 +223,19 @@ describe("restoreConfigFromGist", () => {
     expect(res.file).toBe("other.json");
   });
 
-  it("refuses without an id, and on an unreadable gist", async () => {
-    await expect(restoreConfigFromGist({ settings: WITH_TOKEN })).rejects.toThrow(/required/);
+  it("auto-discovers gist id when missing, and errors when none found / unreadable", async () => {
+    h.fetch
+      .mockResolvedValueOnce(okJson([{ id: "found-1", description: "9Router config backup (auto-sync)", files: { "9router-config.json": {} } }]))
+      .mockResolvedValueOnce(okJson({ files: { "9router-config.json": { content: JSON.stringify({ settings: {} }) } } }));
+    const res = await restoreConfigFromGist({ settings: WITH_TOKEN });
+    expect(res).toEqual(expect.objectContaining({ ok: true, gistId: "found-1", file: "9router-config.json" }));
+    expect(h.updateSettings).toHaveBeenCalledWith(expect.objectContaining({ gistSyncId: "found-1" }));
+
+    h.fetch.mockReset();
+    h.fetch.mockResolvedValueOnce(okJson([])); // no reusable gist
+    await expect(restoreConfigFromGist({ settings: WITH_TOKEN })).rejects.toThrow(/no matching gist/i);
+
+    h.fetch.mockReset();
     h.fetch.mockResolvedValue({ ok: false, status: 404, json: async () => ({}), text: async () => "Not Found" });
     await expect(restoreConfigFromGist({ settings: { ...WITH_TOKEN, gistSyncId: "g" } })).rejects.toThrow(/404/);
   });

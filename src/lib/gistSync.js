@@ -41,7 +41,7 @@ export function shouldUploadNow(settings, now = Date.now()) {
 export function shouldDownloadNow(settings, now = Date.now()) {
   if (settings?.gistSyncAutoDownloadEnabled !== true) return false;
   if (!(settings.gistSyncToken || "").trim()) return false;
-  if (!(settings.gistSyncId || "").trim()) return false;
+  // gistId may be auto-discovered during restore (same as upload path).
   const last = lastAt(settings, "gistSyncLastDownloadAt");
   if (!Number.isFinite(last)) return true;
   return now - last >= gistIntervalMs(settings);
@@ -257,10 +257,13 @@ function preserveLocalSyncSettings(remotePayload, localSettings) {
 
 async function readRemotePayload(settings) {
   const token = (settings.gistSyncToken || "").trim();
-  const gistId = (settings.gistSyncId || "").trim();
-  if (!token || !gistId) {
-    throw new Error("GitHub token and gist id are required to download/restore");
+  let gistId = (settings.gistSyncId || "").trim();
+  if (!token) throw new Error("GitHub token (gistSyncToken) is not configured");
+  if (!gistId) {
+    gistId = await findReusableGistId(token, settings.gistSyncFilename || "9router-config.json");
+    if (gistId) await updateSettings({ gistSyncId: gistId }).catch(() => {}); // ponytail: persist discovered id; restore still works if write fails
   }
+  if (!gistId) throw new Error("Gist id is not configured and no matching gist was found");
   const data = await getGist(token, gistId);
   const files = data.files || {};
   const preferred = settings.gistSyncFilename || "9router-config.json";
@@ -269,27 +272,27 @@ async function readRemotePayload(settings) {
   const file = files[name];
   if (file.truncated) throw new Error("Gist file is truncated; use a smaller backup or restore manually");
   const raw = decryptBackup(file.content, settings.gistSyncPassword || "");
-  return { payload: JSON.parse(raw), file: name, contentStr: file.content };
+  return { payload: JSON.parse(raw), file: name, contentStr: file.content, gistId };
 }
 
 export async function restoreConfigFromGist(opts = {}) {
   const settings = opts.settings || (await getSettings());
-  const { payload, file, contentStr } = await readRemotePayload(settings);
+  const { payload, file, contentStr, gistId } = await readRemotePayload(settings);
   // Unchanged since the last download/upload: stamp the tick and skip the wipe.
   if (contentStr === g.__gistSyncLastHash) {
-    await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
-    return { ok: true, skipped: true, file };
+    await updateSettings({ gistSyncId: gistId || settings.gistSyncId || "", gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
+    return { ok: true, skipped: true, file, gistId: gistId || settings.gistSyncId || "" };
   }
-  payload.settings = preserveLocalSyncSettings(payload, settings);
+  payload.settings = preserveLocalSyncSettings(payload, { ...settings, gistSyncId: gistId || settings.gistSyncId || "" });
   await importDb(payload);
   g.__gistSyncLastHash = contentStr;
-  await updateSettings({ gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
+  await updateSettings({ gistSyncId: gistId || settings.gistSyncId || "", gistSyncLastDownloadAt: new Date().toISOString(), gistSyncLastError: "" });
   try {
     applyOutboundProxyEnv(await getSettings());
   } catch (err) {
     console.warn("[GistSync] post-restore proxy env failed:", err?.message);
   }
-  return { ok: true, file };
+  return { ok: true, file, gistId: gistId || settings.gistSyncId || "" };
 }
 
 // One 60s timer for the whole process.
