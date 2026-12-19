@@ -57,7 +57,7 @@ function repoFromRemote() {
     const match = result.stdout.trim().match(/(?:github\.com[:/])([^/]+)\/([^/.]+?)(?:\.git)?\/?$/);
     if (match) return match[1] + '/' + match[2];
   }
-  return 'decolua/9router';
+  return 'BeYourDreams/9router';
 }
 
 function git(args, cwd) {

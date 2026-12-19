@@ -11,7 +11,7 @@ rem ============================================================
 title 9router Launcher
 cd /d "%~dp0"
 
-set REPO=decolua/9router
+set REPO=BeYourDreams/9router
 set PORT=20128
 set RELEASES_DIR=%~dp0.releases
 set GH_API=https://api.github.com/repos/%REPO%/releases/latest

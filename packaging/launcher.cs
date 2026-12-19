@@ -20,6 +20,11 @@ class App {
   const string BUN_VERSION = "__BUN_VERSION__"; // "" means latest
 
   static void Main(string[] args) {
+    try { MainCore(args); }
+    catch (Exception ex) { Die(ex.Message); }
+  }
+
+  static void MainCore(string[] args) {
     try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch {} // TLS 1.2
     for (int i = 0; i < args.Length; i++) {
       string a = args[i];
@@ -57,6 +62,7 @@ class App {
     }
     child.WaitForExit();
     Environment.ExitCode = child.ExitCode;
+    if (child.ExitCode != 0) Die("server exited (code " + child.ExitCode + ")");
   }
 
   static void EnsureNode() {
@@ -237,9 +243,12 @@ class App {
   static void TryDeleteDir(string p) { try { if (Directory.Exists(p)) Directory.Delete(p, true); } catch {} }
   static void Die(string msg) {
     Console.Error.WriteLine("[9router] " + msg);
-    if (!Environment.UserInteractive) Environment.Exit(1);
+    // ponytail: keep window readable on error; 30s timeout avoids hanging automation. Ceiling: dead window after Enter; upgrade: log file.
     Console.Error.WriteLine("[9router] press Enter to close");
-    try { Console.ReadLine(); } catch { Thread.Sleep(30000); }
+    var t = new Thread(delegate() { try { Thread.Sleep(30000); Environment.Exit(1); } catch {} });
+    t.IsBackground = true;
+    t.Start();
+    try { Console.ReadLine(); } catch {}
     Environment.Exit(1);
   }
 }
