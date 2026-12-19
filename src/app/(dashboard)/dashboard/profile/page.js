@@ -875,6 +875,7 @@ const updateOutboundProxy = async (e) => {
       const res = await fetch("/api/settings/gist-sync/restore", { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to import from gist");
+      if (data.gistId) setGist((prev) => ({ ...prev, gistId: data.gistId }));
       await reloadSettings();
       await loadGist();
       setGistStatus({ type: "success", message: data.skipped ? "Already up to date (" + data.file + ")" : "Imported from gist (" + data.file + ")" });
@@ -1059,7 +1060,7 @@ const observabilityEnabled = settings.enableObservability === true;
             <div className="flex flex-col sm:flex-row gap-2">
               <Button variant="primary" icon="save" onClick={saveGist} loading={gistLoading} className="w-full sm:w-auto">Save</Button>
               <Button variant="secondary" icon="cloud_upload" onClick={runGistSync} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Upload now</Button>
-              <Button variant="secondary" icon="cloud_download" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet || !gist.gistId} className="w-full sm:w-auto">Import now</Button>
+              <Button variant="secondary" icon="cloud_download" onClick={() => setGistRestoreOpen(true)} disabled={gistLoading || !gist.tokenSet} className="w-full sm:w-auto">Import now</Button>
             </div>
           </div>
         </Card>
