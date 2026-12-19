@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Windows bundle builder: double-click 9router.exe on a machine with no Node, npm or git.
+//
+//   node packaging/build-exe.mjs
+//   node packaging/build-exe.mjs --app-dir .next-sandbox/standalone --tag v0.0.0-test --no-zip --no-bun
+//
+// Layout produced in --out (default product/9router-win-x64, already gitignored):
+//   9router.exe                  Node SEA launcher — the Node runtime is inside this file
+//   runtime/node.exe             runs the app (a SEA cannot load app files from disk)
+//   runtime/bun.exe              OpenCode free-lane sidecar (OPENCODE_BUN_BIN)
+//   scripts/update-and-start.mjs download + sha256 + extract + start + background update
+//   .releases/<tag>/             one pre-extracted release, so the first start is offline
+//   .releases/.current           release to serve; a newer GitHub tag replaces it in background
+//
+// Everything lives under packaging/ on purpose: scripts/ is a BUILD_INPUT, so a new
+// file there would mark the running production build stale.
+//
+// ponytail: no archive dependency — Node's own postject injects the SEA blob, PowerShell's
+// ZipFile handles the bun zip and the final zip. Ceiling: Windows + PowerShell only.
+
+import { spawn } from "node:child_process";
+import { createWriteStream, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+
+const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SEA_FUSE = "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2";
+// Same mirror order as scripts/update-and-start.mjs: direct github.com times out where it is blocked.
+const BUN_BASES = [
+  "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/latest/download/",
+  "https://ghproxy.net/https://github.com/oven-sh/bun/releases/latest/download/",
+  "https://github.com/oven-sh/bun/releases/latest/download/",
+];
+
+function parseArgs(argv) {
+  const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "" };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--no-zip") out.zip = false;
+    else if (arg === "--no-bun") out.bun = false;
+    else if (arg === "--app-dir") out.appDir = argv[++i];
+    else if (arg === "--out") out.out = argv[++i];
+    else if (arg === "--tag") out.tag = argv[++i];
+    else if (arg === "--bun") out.bunPath = argv[++i];
+    else throw new Error("Unknown argument: " + arg);
+  }
+  return out;
+}
+
+function run(command, args, options = {}) {
+  return new Promise((done, fail) => {
+    const child = spawn(command, args, { stdio: "inherit", windowsHide: true, ...options });
+    child.once("error", fail);
+    child.once("exit", (code) => (code === 0 ? done() : fail(new Error(command + " exited " + code))));
+  });
+}
+
+async function download(url, destination) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+  const out = createWriteStream(destination);
+  const finished = once(out, "finish");
+  for await (const chunk of response.body) {
+    if (!out.write(chunk)) await once(out, "drain");
+  }
+  out.end();
+  await finished;
+}
+
+function powershell(command) {
+  return run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]);
+}
+
+/**
+ * Turbopack's standalone output keeps serverExternalPackages aliases as symlinks
+ * under <distDir>/node_modules. Windows tar/bsdtar turns them into reparse points
+ * whose target cannot be read, and cpSync would need Windows symlink privileges.
+ * Replace every link with a real copy of its target (broken links are dropped) so
+ * the recursive copy below stays a plain file copy. Same fix start-server applies
+ * at runtime, but full-tree so it also covers a sandbox-named distDir.
+ */
+function materializeAliasLinks(dir) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entryPath = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      const target = resolve(dir, readlinkSync(entryPath));
+      unlinkSync(entryPath);
+      if (existsSync(target)) cpSync(target, entryPath, { recursive: true });
+    } else if (entry.isDirectory()) {
+      materializeAliasLinks(entryPath);
+    }
+  }
+}
+
+/** runtime/bun.exe: explicit --bun path, an existing file, or the official zip (cached). */
+async function ensureBun(dest) {
+  if (existsSync(dest)) {
+    console.log("[exe] keeping existing " + dest);
+    return;
+  }
+  if (!opts.bun) {
+    console.warn("[exe] --no-bun: the bundle has no bun.exe (OPENCODE_BUN_BIN falls back to PATH)");
+    return;
+  }
+  if (opts.bunPath) {
+    copyFileSync(resolve(opts.bunPath), dest);
+    console.log("[exe] bun from " + opts.bunPath);
+    return;
+  }
+  const cacheDir = resolve(PROJECT_ROOT, "product", ".cache");
+  const zip = join(cacheDir, "bun-windows-x64.zip");
+  mkdirSync(cacheDir, { recursive: true });
+  if (!existsSync(zip)) {
+    let last;
+    for (const base of BUN_BASES) {
+      try {
+        console.log("[exe] downloading bun-windows-x64.zip via " + new URL(base).host + "...");
+        await download(base + "bun-windows-x64.zip", zip);
+        last = null;
+        break;
+      } catch (error) {
+        last = error;
+        rmSync(zip, { force: true });
+      }
+    }
+    if (last) throw new Error("cannot download bun (pass --bun <bun.exe> or --no-bun): " + last.message);
+  }
+  const unpacked = join(cacheDir, "bun");
+  rmSync(unpacked, { recursive: true, force: true });
+  await powershell("Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + unpacked + "' -Force");
+  copyFileSync(join(unpacked, "bun-windows-x64", "bun.exe"), dest);
+  console.log("[exe] bun downloaded");
+}
+
+/** 9router.exe: this Node binary + the launcher script injected as the SEA blob. */
+async function buildSea(outExe) {
+  const stage = join(outDir, ".sea");
+  const blob = join(stage, "sea-prep.blob");
+  mkdirSync(stage, { recursive: true });
+  writeFileSync(join(stage, "sea.json"), JSON.stringify({
+    main: resolve(PROJECT_ROOT, "packaging", "launcher.cjs"),
+    output: blob,
+    disableExperimentalSEAWarning: true,
+  }));
+  await run(process.execPath, ["--experimental-sea-config", join(stage, "sea.json")]);
+  copyFileSync(process.execPath, outExe);
+  const postject = createRequire(import.meta.url).resolve("postject/dist/cli.js");
+  await run(process.execPath, [postject, outExe, "NODE_SEA_BLOB", blob, "--sentinel-fuse", SEA_FUSE]);
+  rmSync(stage, { recursive: true, force: true });
+  console.log("[exe] " + outExe);
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const appDir = resolve(PROJECT_ROOT, opts.appDir);
+const outDir = resolve(PROJECT_ROOT, opts.out);
+const tag = opts.tag || "v" + JSON.parse(readFileSync(join(PROJECT_ROOT, "package.json"), "utf8")).version;
+
+if (process.platform !== "win32") throw new Error("the bundle is Windows-only");
+if (!existsSync(join(appDir, "custom-server.js"))) {
+  throw new Error("no standalone build at " + appDir + " — run: npm run build" + (opts.appDir.includes("sandbox") ? " -- --sandbox" : ""));
+}
+
+console.log("[exe] " + appDir + " -> " + outDir + " (release " + tag + ")");
+mkdirSync(outDir, { recursive: true });
+
+// 1. one pre-extracted release. Materialize the turbopack alias links first: the copy
+//    must never create Windows symlinks (EPERM without developer mode).
+materializeAliasLinks(appDir);
+const releaseDir = join(outDir, ".releases", tag);
+rmSync(releaseDir, { recursive: true, force: true });
+cpSync(appDir, releaseDir, { recursive: true, dereference: true });
+writeFileSync(join(outDir, ".releases", ".current"), tag + "\n");
+
+// 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
+mkdirSync(join(outDir, "scripts"), { recursive: true });
+copyFileSync(join(PROJECT_ROOT, "scripts", "update-and-start.mjs"), join(outDir, "scripts", "update-and-start.mjs"));
+
+// 3. runtimes
+mkdirSync(join(outDir, "runtime"), { recursive: true });
+copyFileSync(process.execPath, join(outDir, "runtime", "node.exe"));
+await ensureBun(join(outDir, "runtime", "bun.exe"));
+
+// 4. the exe
+await buildSea(join(outDir, "9router.exe"));
+
+// 5. zip
+if (opts.zip) {
+  const zipPath = outDir + ".zip";
+  rmSync(zipPath, { force: true });
+  console.log("[exe] zipping " + zipPath + " ...");
+  await powershell(
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[System.IO.Compression.ZipFile]::CreateFromDirectory('" + outDir + "','" + zipPath + "',[System.IO.Compression.CompressionLevel]::Optimal,$true)",
+  );
+  console.log("[exe] done: " + zipPath);
+} else {
+  console.log("[exe] done: " + outDir + "\\9router.exe");
+}
