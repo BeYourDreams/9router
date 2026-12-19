@@ -22,6 +22,8 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
 
     steps:
       - name: Check out release source
@@ -116,3 +118,46 @@ jobs:
               --generate-notes
           fi
           gh release edit "$TAG" --latest
+
+  # Double-click Windows bundle: 9router.exe + bundled node.exe/bun.exe + one
+  # pre-extracted release. Reuses the tar.gz this workflow just published instead of
+  # rebuilding, so both assets ship identical content.
+  exe:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out packaging scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install SEA injection tool
+        # Only packaging needs postject: no next build, no native modules here.
+        run: npm install --no-save postject --no-audit --no-fund
+
+      - name: Download standalone artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release download "$env:TAG" -p "9router-standalone-*.tar.gz" -O standalone.tar.gz
+          New-Item -ItemType Directory app | Out-Null
+          tar -xzf standalone.tar.gz -C app
+
+      - name: Build exe bundle
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+        run: node packaging/build-exe.mjs --app-dir app --tag $env:TAG
+
+      - name: Upload exe bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$env:TAG" "product/9router-win-x64.zip" --clobber
