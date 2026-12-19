@@ -1,8 +1,10 @@
 import { spawn, execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import path from "node:path";
 import http from "node:http";
 import os from "node:os";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { getWritableDataDir } from "../utils/writableDataDir.js";
 
 const PORT = Number(process.env.OPENCODE_FREE_BRIDGE_PORT || 20135);
 const HOST = process.env.OPENCODE_FREE_BRIDGE_HOST || "0.0.0.0";
@@ -14,27 +16,99 @@ const HOST = process.env.OPENCODE_FREE_BRIDGE_HOST || "0.0.0.0";
 // extensionless) onto PATH, which Node's spawn() cannot execute on Windows —
 // probe the real bun.exe instead. If nothing is found, attempt one
 // auto-install so the bridge comes up without manual setup.
+const IS_WIN = process.platform === "win32";
+const BUN_EXE = IS_WIN ? "bun.exe" : "bun";
+
+// Direct download fallback. Other machines routinely have no npm on the server's
+// PATH (portable node, stripped image) or a global prefix that needs admin, and
+// bun.sh / github.com are unreachable where only the mirrors work — the same
+// mirrors the release updater already downloads a 95MB artifact through.
+const BUN_VERSION = "1.4.5"; // pinned: the upstream gate's ClientHello is version-sensitive
+const BUN_DOWNLOAD_BASES = [
+  "https://gh-proxy.com/https://github.com/",
+  "https://ghproxy.net/https://github.com/",
+  "https://github.com/",
+];
+
+function bunAssetName() {
+  const os_ = IS_WIN ? "windows" : process.platform === "darwin" ? "darwin" : "linux";
+  return `bun-${os_}-${process.arch === "arm64" ? "aarch64" : "x64"}`;
+}
+
+function bunRuntimeDir() {
+  return path.join(getWritableDataDir(), "runtime", "bun");
+}
+
 let bunBinCache;          // resolved executable path, or null when unavailable
 let bunInstallPromise = null;
 
-function bunCandidates() {
-  if (process.env.OPENCODE_BUN_BIN) return [process.env.OPENCODE_BUN_BIN];
-  if (process.platform !== "win32") return ["bun"];
-  const ap = process.env.APPDATA || "";
-  const home = os.homedir();
-  return [
-    ap && `${ap}/npm/node_modules/bun/bin/bun.exe`,
-    `${home}/.bun/bin/bun.exe`,
-  ].filter(Boolean);
+// npm's global prefix is machine-specific (nvm-windows, a portable node, an
+// admin-installed node or an .npmrc `prefix` all move it off %APPDATA%\npm),
+// so candidates cannot be hardcoded. Ask npm — and reach it through the shim
+// that sits beside the running node, because a spawned server's PATH is not
+// guaranteed to contain npm (and a portable node may have no npm on PATH).
+function npmCmd() {
+  const beside = path.join(path.dirname(process.execPath), IS_WIN ? "npm.cmd" : "npm");
+  return existsSync(beside) ? beside : IS_WIN ? "npm.cmd" : "npm";
 }
 
-// npm's global prefix is often not %APPDATA%\npm, so the candidates above miss
-// an otherwise-perfect install. Walk PATH and probe the npm module layout before
-// the bare <dir>\bun.exe copy npm leaves at the prefix root (that copy can lag a
-// major version behind — the gate's ClientHello is version-sensitive).
+function npmSync(args) {
+  const cmd = npmCmd();
+  try {
+    if (IS_WIN) {
+      // .cmd is a batch shim Node cannot spawn directly; the quoted string
+      // form runs it through the shell and survives "C:\Program Files\nodejs".
+      // args are fixed literals (no user input), so this is not an injection
+      // surface, and it sidesteps the deprecated execFileSync(args + shell) path.
+      return execFileSync(`"${cmd}" ${args.join(" ")}`, [], {
+        encoding: "utf8",
+        shell: true,
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+        timeout: 120000,
+      }).trim();
+    }
+    return execFileSync(cmd, args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 120000,
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+let rootsCache = null;
+function npmGlobalRoots() {
+  if (rootsCache) return rootsCache;
+  const roots = [npmSync(["root", "-g"])];
+  const prefix = npmSync(["prefix", "-g"]);
+  if (prefix) roots.push(IS_WIN ? path.join(prefix, "node_modules") : path.join(prefix, "lib", "node_modules"));
+  rootsCache = [...new Set(roots.filter(Boolean))];
+  return rootsCache;
+}
+
+function bunCandidates(roots) {
+  if (process.env.OPENCODE_BUN_BIN) return [process.env.OPENCODE_BUN_BIN];
+  const list = [
+    path.join(bunRuntimeDir(), bunAssetName(), BUN_EXE), // our own verified download
+    path.join(os.homedir(), ".bun", "bin", BUN_EXE),
+  ];
+  if (process.env.BUN_INSTALL) list.push(path.join(process.env.BUN_INSTALL, "bin", BUN_EXE));
+  if (IS_WIN && process.env.APPDATA) {
+    list.push(path.join(process.env.APPDATA, "npm", "node_modules", "bun", "bin", BUN_EXE));
+  }
+  for (const root of roots || npmGlobalRoots()) list.push(path.join(root, "bun", "bin", BUN_EXE));
+  return list;
+}
+
+// Last resort for non-default installs: walk PATH and probe the npm module
+// layout, then the bare <dir>\bun.exe copy npm leaves at the prefix root (that
+// copy can lag a major version behind — the gate's ClientHello is
+// version-sensitive).
 function bunFromPath() {
-  const dirs = String(process.env.PATH || "").split(";").filter(Boolean);
-  for (const d of dirs) {
+  if (!IS_WIN) return null;
+  for (const d of String(process.env.PATH || "").split(";").filter(Boolean)) {
     for (const rel of [path.join("node_modules", "bun", "bin", "bun.exe"), "bun.exe"]) {
       const candidate = path.join(/* turbopackIgnore: true */ d, rel);
       if (existsSync(/* turbopackIgnore: true */ candidate)) return candidate;
@@ -43,12 +117,13 @@ function bunFromPath() {
   return null;
 }
 
-function resolveBunBinSync() {
+export function resolveBunBinSync() {
   for (const c of bunCandidates()) {
-    if (c === "bun") return c; // non-win: let spawn resolve via PATH
-    if (existsSync(c)) return c;
+    if (existsSync(/* turbopackIgnore: true */ c)) return c;
   }
-  return bunFromPath();
+  const fromPath = bunFromPath();
+  if (fromPath) return fromPath;
+  return IS_WIN ? null : "bun"; // non-win: let spawn resolve via PATH
 }
 
 function bunRuns(bin) {
@@ -63,42 +138,115 @@ function bunRuns(bin) {
   });
 }
 
-function runInstallScriptFor(candidate) {
-  // bun.exe lives at <prefix>/npm/node_modules/bun/bin/bun.exe; install.js is
-  // one level up. npm may block the postinstall via allowScripts, so run it
-  // directly as the documented fallback.
-  if (!candidate) return;
-  const installJs = path.join(path.dirname(path.dirname(candidate)), "install.js");
-  if (!existsSync(installJs)) return;
+// npm blocks the bun postinstall under allowScripts/ignore-scripts, and that
+// postinstall is what downloads the actual binary — run the package's own
+// install.js directly for every global root we know about.
+function runBunInstallScripts() {
+  for (const root of npmGlobalRoots()) {
+    const dir = path.join(root, "bun");
+    const installJs = path.join(dir, "install.js");
+    if (!existsSync(installJs)) continue;
+    try {
+      execFileSync(process.execPath, [installJs], {
+        stdio: "ignore",
+        cwd: dir,
+        windowsHide: true,
+        timeout: 300000,
+      });
+    } catch {}
+  }
+}
+
+// A machine with no npm at all (portable node, stripped image): bun's own
+// installer needs neither npm nor a global prefix, and lands in ~/.bun/bin,
+// which is already a candidate above.
+function runBunOfficialInstaller() {
   try {
-    execFileSync(process.execPath, [installJs], { stdio: "ignore" });
+    if (IS_WIN) {
+      execFileSync("powershell.exe", [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm bun.sh/install.ps1 | iex",
+      ], { stdio: "ignore", windowsHide: true, timeout: 300000 });
+    } else {
+      execFileSync("bash", ["-c", "curl -fsSL https://bun.sh/install | bash"], {
+        stdio: "ignore",
+        timeout: 300000,
+      });
+    }
   } catch {}
+}
+
+function extractZip(zip, dir) {
+  // bsdtar (Windows 10+, macOS) reads zip; GNU tar does not, so try unzip too.
+  for (const [cmd, args] of [["tar", ["-xf", zip, "-C", dir]], ["unzip", ["-o", "-q", zip, "-d", dir]]]) {
+    try {
+      execFileSync(cmd, args, { stdio: "ignore", windowsHide: true, timeout: 120000 });
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
+export async function downloadBun() {
+  const asset = bunAssetName();
+  const file = `${asset}.zip`;
+  const rel = `oven-sh/bun/releases/download/bun-v${BUN_VERSION}/`;
+  const dir = bunRuntimeDir();
+  let expected = "";
+  try {
+    mkdirSync(dir, { recursive: true });
+    for (const base of BUN_DOWNLOAD_BASES) {
+      try {
+        if (!expected) {
+          const sum = await fetch(base + rel + "SHASUMS256.txt", { signal: AbortSignal.timeout(60000) });
+          if (!sum.ok) continue;
+          const line = (await sum.text()).split("\n").find((l) => l.trim().endsWith(file));
+          expected = (line || "").split(/\s+/)[0].toLowerCase();
+        }
+        if (!/^[0-9a-f]{64}$/.test(expected)) continue;
+        console.log(`[opencode-free-bridge] downloading ${file} via ${new URL(base).host}…`);
+        const res = await fetch(base + rel + file, { signal: AbortSignal.timeout(600000) });
+        if (!res.ok) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (crypto.createHash("sha256").update(buf).digest("hex") !== expected) {
+          console.warn(`[opencode-free-bridge] ${file} checksum mismatch from ${new URL(base).host}`);
+          continue;
+        }
+        const zip = path.join(dir, file);
+        writeFileSync(zip, buf);
+        const extracted = extractZip(zip, dir);
+        rmSync(zip, { force: true });
+        const bin = path.join(dir, asset, BUN_EXE);
+        if (extracted && existsSync(/* turbopackIgnore: true */ bin) && (await bunRuns(bin))) return bin;
+      } catch (e) {
+        console.warn(`[opencode-free-bridge] ${file} from ${new URL(base).host} failed: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    console.warn(`[opencode-free-bridge] bun download failed: ${e.message}`);
+  }
+  return null;
 }
 
 async function installBun() {
-  // npm on Windows is a .cmd shim that Node's spawn cannot execute directly;
-  // the string form runs it through the shell. The command is a fixed literal
-  // (no user input), so this is not an injection surface, and it sidesteps the
-  // deprecated execFileSync(args + shell) path.
-  try {
-    const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
-    const args = ["install", "-g", "bun"];
-    if (process.platform === "win32") {
-      execFileSync(`${npmCmd} ${args.join(" ")}`, {
-        stdio: "ignore",
-        cwd: process.cwd(),
-        shell: true,
-      });
-    } else {
-      execFileSync(npmCmd, args, { stdio: "ignore", cwd: process.cwd() });
-    }
-  } catch {}
-  runInstallScriptFor(resolveBunBinSync());
+  npmSync(["install", "-g", "bun"]);
+  runBunInstallScripts();
+  let bin = resolveBunBinSync();
+  if (bin && (await bunRuns(bin))) return bin;
+  bin = await downloadBun();
+  if (bin) return bin;
+  runBunOfficialInstaller();
   return resolveBunBinSync();
 }
 
+let bunRetryAfter = 0; // a failed install must not poison the process (boot has no network yet, slow mirror, …)
+
 async function ensureBun() {
-  if (bunBinCache !== undefined) return bunBinCache;
+  if (bunBinCache) return bunBinCache;
+  if (Date.now() < bunRetryAfter) return null;
   let bin = resolveBunBinSync();
   if (bin && (await bunRuns(bin))) {
     bunBinCache = bin;
@@ -107,10 +255,12 @@ async function ensureBun() {
   if (!bunInstallPromise) {
     bunInstallPromise = installBun()
       .then(async (installed) => (installed && (await bunRuns(installed)) ? installed : null))
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => { bunInstallPromise = null; });
   }
   bin = await bunInstallPromise;
-  bunBinCache = bin;
+  if (bin) bunBinCache = bin;
+  else bunRetryAfter = Date.now() + 10 * 60 * 1000; // one install attempt per 10min, not per request
   return bin;
 }
 
@@ -181,7 +331,7 @@ export async function ensureOpencodeFreeBridge() {
       const bin = await ensureBun();
       if (!bin) {
         console.warn(
-          "[opencode-free-bridge] Bun not found and auto-install failed. Install it: npm install -g bun"
+          "[opencode-free-bridge] Bun not found and auto-install failed. Install it: npm install -g bun (or https://bun.sh)"
         );
         return null;
       }

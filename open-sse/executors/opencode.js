@@ -8,6 +8,7 @@ import { resolveSessionId } from "../utils/sessionManager.js";
 import { isMuseSparkModel } from "../providers/models/helpers.js";
 import { applyFingerprintTools } from "../utils/opencodeFingerprint.js";
 import { executeFreeLane } from "./opencode-free-lane.js";
+import { isOpencodeFreeTierModel } from "../providers/models/helpers.js";
 import { opencodeTlsFetch } from "../services/opencodeTlsClient.js";
 import { ANTHROPIC_API_VERSION } from "../providers/shared.js";
 import {
@@ -470,6 +471,75 @@ function normalizeOpencodeReasoning(model, body) {
   delete body.reasoning_effort;
 }
 
+// Add harness <env> block for opencode free-tier models (v1 lane)
+// Mirrors scripts/opencode-free-bridge/server.js:withHarnessEnvBlock
+function addHarnessEnvBlock(body, model) {
+  if (!body || typeof body !== "object") return;
+  if (!isOpencodeFreeTierModel(model)) return;
+  const cwd = process.cwd();
+  let isRepo = "no";
+  try { isRepo = require("node:fs").existsSync(require("node:path").join(cwd, ".git")) ? "yes" : "no"; } catch {}
+  const block = [
+    "Here is some useful information about the environment you are running in:",
+    "<env>",
+    `  Working directory: ${cwd}`,
+    `  Workspace root folder: ${cwd}`,
+    `  Is directory a git repo: ${isRepo}`,
+    "  Platform: " + process.platform,
+    "</env>",
+  ].join("\n");
+
+  if (typeof body.instructions === "string") {
+    if (!/<env>[\s\S]*?Working directory:/.test(body.instructions)) {
+      body.instructions = body.instructions ? `${body.instructions.trim()}\n\n${block}` : block;
+    }
+    return;
+  }
+  if (Array.isArray(body.messages)) {
+    for (const m of body.messages) {
+      if (!m || (m.role !== "system" && m.role !== "developer")) continue;
+      const c = m.content;
+      if (typeof c === "string") {
+        if (!/<env>[\s\S]*?Working directory:/.test(c)) {
+          m.content = c.trim() ? `${c.trim()}\n\n${block}` : block;
+        }
+        return;
+      }
+      if (Array.isArray(c)) {
+        const hasEnv = c.some(p => p && typeof p.text === "string" && /<env>[\s\S]*?Working directory:/.test(p.text));
+        if (!hasEnv) {
+          c.push({ type: "text", text: block });
+        }
+        return;
+      }
+    }
+    // no system/developer message — create one
+    body.messages.unshift({ role: "system", content: block });
+    return;
+  }
+  if (Array.isArray(body.input)) {
+    for (const item of body.input) {
+      if (!item || item.type !== "message") continue;
+      if (item.role !== "system" && item.role !== "developer") continue;
+      const c = item.content;
+      if (typeof c === "string") {
+        if (!/<env>[\s\S]*?Working directory:/.test(c)) {
+          item.content = c.trim() ? `${c.trim()}\n\n${block}` : block;
+        }
+        return;
+      }
+      if (Array.isArray(c)) {
+        const hasEnv = c.some(p => p && typeof p.text === "string" && /<env>[\s\S]*?Working directory:/.test(p.text));
+        if (!hasEnv) {
+          c.push({ type: "input_text", text: block });
+        }
+        return;
+      }
+    }
+    body.input.unshift({ type: "message", role: "system", content: [{ type: "input_text", text: block }] });
+  }
+}
+
 export class OpenCodeExecutor extends BaseExecutor {
   constructor() {
     super("opencode", PROVIDERS.opencode);
@@ -522,6 +592,7 @@ export class OpenCodeExecutor extends BaseExecutor {
     } else if (body && typeof body === "object") {
       applyFingerprintTools(body, false);
     }
+    addHarnessEnvBlock(body, model);
     return injectReasoningContent({ provider: this.provider, model, body });
   }
 

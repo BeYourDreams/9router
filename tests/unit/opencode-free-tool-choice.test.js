@@ -41,7 +41,12 @@ describe("opencode Free 1.3 tool_choice auto-only", () => {
       const out = new OpenCodeExecutor().transformRequest(model, body, true, CREDS);
       expect(out.tool_choice).toBe("auto");
       expect(out.tools).toEqual(WIRE_TOOLS);
-      expect(out.input).toEqual(INPUT);
+      // Env block is prepended as system message for free-tier models
+      expect(out.input[0].type).toBe("message");
+      expect(out.input[0].role).toBe("system");
+      expect(out.input[0].content[0].text).toContain("<env>");
+      expect(out.input[0].content[0].text).toContain("Working directory:");
+      expect(out.input.slice(1)).toEqual(INPUT);
     }
   });
 
@@ -51,7 +56,11 @@ describe("opencode Free 1.3 tool_choice auto-only", () => {
     );
     expect(autoOut.tool_choice).toBe("auto");
     expect(autoOut.tools).toEqual(WIRE_TOOLS);
-    expect(autoOut.input).toEqual(INPUT);
+    expect(autoOut.input[0].type).toBe("message");
+    expect(autoOut.input[0].role).toBe("system");
+    expect(autoOut.input[0].content[0].text).toContain("<env>");
+    expect(autoOut.input[0].content[0].text).toContain("Working directory:");
+    expect(autoOut.input.slice(1)).toEqual(INPUT);
 
     const absentOut = new OpenCodeExecutor().transformRequest(
       FREE_13, responsesBody(FREE_13, undefined), true, CREDS,
@@ -59,7 +68,11 @@ describe("opencode Free 1.3 tool_choice auto-only", () => {
     // Fingerprint pass fills an absent choice with "auto" (the API default once tools exist).
     expect(absentOut.tool_choice).toBe("auto");
     expect(absentOut.tools).toEqual(WIRE_TOOLS);
-    expect(absentOut.input).toEqual(INPUT);
+    expect(absentOut.input[0].type).toBe("message");
+    expect(absentOut.input[0].role).toBe("system");
+    expect(absentOut.input[0].content[0].text).toContain("<env>");
+    expect(absentOut.input[0].content[0].text).toContain("Working directory:");
+    expect(absentOut.input.slice(1)).toEqual(INPUT);
   });
 
   it.each([
@@ -90,6 +103,11 @@ describe("opencode Free 1.3 tool_choice auto-only", () => {
     expect(sent.tool_choice).toBe("auto");
     expect(sent.model).toBe(FREE_13);
     expect(sent.tools).toEqual(WIRE_TOOLS);
-    expect(sent.input).toEqual(INPUT);
+    // Env block is prepended as system message for free-tier models
+    expect(sent.input[0].type).toBe("message");
+    expect(sent.input[0].role).toBe("system");
+    expect(sent.input[0].content[0].text).toContain("<env>");
+    expect(sent.input[0].content[0].text).toContain("Working directory:");
+    expect(sent.input.slice(1)).toEqual(INPUT);
   });
 });
