@@ -1,0 +1,245 @@
+// 9router slim bootstrapper. Compiled by packaging/build-exe.mjs with the built-in csc.exe.
+// ponytail: no Node/bun bundled — downloads on first run via mirrors. Ceiling: console window; .NET Framework 4.x required (ships with Windows 10).
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Text;
+using System.Threading;
+
+class App {
+  static string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+  static string NodeExe = Path.Combine(Root, "runtime", "node.exe");
+  static string BunExe = Path.Combine(Root, "runtime", "bun.exe");
+  static string LauncherScript = Path.Combine(Root, "scripts", "update-and-start.mjs");
+  const string RunKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+  const string RunName = "9Router";
+  // Baked by build-exe.mjs --slim
+  const string NODE_VERSION = "__NODE_VERSION__";
+  const string BUN_VERSION = "__BUN_VERSION__"; // "" means latest
+
+  static void Main(string[] args) {
+    try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch {} // TLS 1.2
+    for (int i = 0; i < args.Length; i++) {
+      string a = args[i];
+      if (a == "--enable-autostart" || a == "--install-autostart") { Autostart(true); return; }
+      if (a == "--disable-autostart" || a == "--remove-autostart" || a == "--uninstall-autostart") { Autostart(false); return; }
+      if (a == "--autostart-status") { AutostartStatus(); return; }
+    }
+    if (!File.Exists(LauncherScript)) Die("scripts/update-and-start.mjs is missing beside 9router.exe — re-extract the zip");
+    EnsureNode();
+    EnsureBun();
+
+    int port = GetPort(args);
+    bool noUpdate = Has(args, "--no-update") || Env("NINEROUTER_NO_AUTO_UPDATE") == "1";
+    bool noBrowser = Has(args, "--no-browser") || Env("NINEROUTER_NO_BROWSER") == "1";
+
+    // Build child args: node <launcher> [--skip-pull|--background-update] <passthrough...>
+    var list = new System.Collections.Generic.List<string>();
+    list.Add(Q(LauncherScript));
+    list.Add(noUpdate ? "--skip-pull" : "--background-update");
+    for (int i = 0; i < args.Length; i++) if (args[i] != "--no-update" && args[i] != "--no-browser") list.Add(Q(args[i]));
+
+    var psi = new ProcessStartInfo();
+    psi.FileName = NodeExe;
+    psi.Arguments = string.Join(" ", list.ToArray());
+    psi.WorkingDirectory = Root;
+    psi.UseShellExecute = false;
+    if (File.Exists(BunExe)) psi.EnvironmentVariables["OPENCODE_BUN_BIN"] = EnvOr("OPENCODE_BUN_BIN", BunExe);
+    var child = Process.Start(psi);
+    if (child == null) Die("failed to start node");
+
+    if (!noBrowser) {
+      var t = new Thread(delegate() { OpenWhenReady(child, port); });
+      t.IsBackground = true;
+      t.Start();
+    }
+    child.WaitForExit();
+    Environment.ExitCode = child.ExitCode;
+  }
+
+  static void EnsureNode() {
+    if (File.Exists(NodeExe)) return;
+    string channel = EnvOr("NINEROUTER_NODE_CHANNEL", NODE_VERSION); // e.g. v22.14.0 or latest-v22.x
+    string ver = channel;
+    // ponytail: resolve "latest-*" channel to exact version via SHASUMS256.txt (no JSON parser needed).
+    if (channel.IndexOf("latest") >= 0 || channel.IndexOf('x') >= 0) {
+      ver = ResolveNodeVersion(channel);
+    }
+    string name = "node-" + ver + "-win-x64";
+    string[] urls = new string[] {
+      "https://npmmirror.com/mirrors/node/" + ver + "/" + name + ".zip",
+      "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/" + ver + "/" + name + ".zip",
+      "https://nodejs.org/dist/" + ver + "/" + name + ".zip"
+    };
+    Console.WriteLine("[9router] node runtime missing, downloading " + ver + " ...");
+    DownloadAndExtract(urls, "node.exe", NodeExe, name + "/node.exe");
+  }
+
+  static string ResolveNodeVersion(string channel) {
+    string[] bases = new string[] {
+      "https://npmmirror.com/mirrors/node/" + channel + "/SHASUMS256.txt",
+      "https://mirrors.tuna.tsinghua.edu.cn/nodejs-release/" + channel + "/SHASUMS256.txt",
+      "https://nodejs.org/dist/" + channel + "/SHASUMS256.txt"
+    };
+    for (int i = 0; i < bases.Length; i++) {
+      try {
+        string text = DownloadText(bases[i]);
+        // line: "<sha256>  node-v22.14.0-win-x64.zip"
+        int idx = text.IndexOf("-win-x64.zip");
+        while (idx > 0) {
+          // walk back to "node-"
+          int start = text.LastIndexOf("node-v", idx);
+          if (start >= 0) {
+            string candidate = text.Substring(start + 5, idx - (start + 5)); // "v22.14.0"
+            if (candidate.Length > 1 && candidate[0] == 'v') return candidate;
+          }
+          idx = text.IndexOf("-win-x64.zip", idx + 1);
+        }
+      } catch (Exception e) { Console.Error.WriteLine("[9router] version resolve failed (" + bases[i] + "): " + e.Message); }
+    }
+    throw new Exception("cannot resolve node version from channel " + channel);
+  }
+
+  static string DownloadText(string url) {
+    using (var wc = new WebClient()) {
+      wc.Headers[HttpRequestHeader.UserAgent] = "9router-installer";
+      wc.Encoding = Encoding.UTF8;
+      return wc.DownloadString(url);
+    }
+  }
+
+  static void EnsureBun() {
+    if (File.Exists(BunExe)) return;
+    string name = "bun-windows-x64";
+    string ver = BUN_VERSION; // "" => latest
+    string path = ver != "" ? "bun-v" + ver + "/" + name + ".zip" : "latest/download/" + name + ".zip";
+    string[] bases = new string[] {
+      "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/",
+      "https://ghproxy.net/https://github.com/oven-sh/bun/releases/",
+      "https://github.com/oven-sh/bun/releases/"
+    };
+    string[] urls = new string[bases.Length];
+    for (int i = 0; i < bases.Length; i++) urls[i] = bases[i] + path;
+    Console.WriteLine("[9router] bun runtime missing, downloading ...");
+    try { DownloadAndExtract(urls, "bun.exe", BunExe, name + "/bun.exe"); }
+    catch (Exception e) { Console.Error.WriteLine("[9router] bun download failed (optional): " + e.Message); }
+  }
+
+  static void DownloadAndExtract(string[] urls, string exeName, string dest, string innerPath) {
+    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+    string tmp = Path.Combine(Path.GetTempPath(), "9router-dl-" + Guid.NewGuid().ToString("n") + ".zip");
+    Exception last = null;
+    bool ok = false;
+    for (int i = 0; i < urls.Length; i++) {
+      try {
+        Console.WriteLine("[9router] downloading: " + urls[i]);
+        DownloadFile(urls[i], tmp);
+        ok = true; break;
+      } catch (Exception e) { last = e; Console.Error.WriteLine("[9router] failed: " + e.Message); TryDelete(tmp); }
+    }
+    if (!ok) throw new Exception("all download mirrors failed: " + (last != null ? last.Message : "unknown"));
+
+    string unpack = Path.Combine(Path.GetTempPath(), "9router-unpack-" + Guid.NewGuid().ToString("n"));
+    Directory.CreateDirectory(unpack);
+    try {
+      ZipFile.ExtractToDirectory(tmp, unpack);
+      string found = FindFile(unpack, exeName);
+      if (found == null) throw new Exception(exeName + " not found in archive");
+      if (File.Exists(dest)) File.Delete(dest);
+      File.Move(found, dest);
+      Console.WriteLine("[9router] ready: " + dest);
+    } finally {
+      TryDelete(tmp);
+      TryDeleteDir(unpack);
+    }
+  }
+
+  static void DownloadFile(string url, string dest) {
+    // WebClient follows redirects and shows no auth prompts; simple for our use.
+    using (var wc = new WebClient()) {
+      wc.Headers[HttpRequestHeader.UserAgent] = "9router-installer";
+      wc.DownloadFile(url, dest);
+    }
+    var fi = new FileInfo(dest);
+    if (!fi.Exists || fi.Length < 1024) throw new Exception("downloaded file too small");
+  }
+
+  static string FindFile(string dir, string name) {
+    string[] files = Directory.GetFiles(dir, name, SearchOption.AllDirectories);
+    if (files.Length > 0) return files[0];
+    return null;
+  }
+
+  static void OpenWhenReady(Process child, int port) {
+    for (int i = 0; i < 240 && !child.HasExited; i++) {
+      try {
+        var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/api/health");
+        req.Timeout = 1000; req.ReadWriteTimeout = 1000;
+        using (var resp = (HttpWebResponse)req.GetResponse()) { if ((int)resp.StatusCode == 200) break; }
+      } catch { }
+      Thread.Sleep(500);
+    }
+    if (child.HasExited) return;
+    try {
+      Process.Start(new ProcessStartInfo("cmd.exe", "/c start \"\" \"http://localhost:" + port + "/dashboard\"") { CreateNoWindow = true, UseShellExecute = false });
+    } catch {}
+  }
+
+  static void Autostart(bool enable) {
+    string exe = Process.GetCurrentProcess().MainModule.FileName;
+    if (enable) {
+      RegAdd(RunName, "\"" + exe + "\" --no-browser");
+      Console.WriteLine("[9router] autostart enabled: \"" + exe + "\" --no-browser");
+    } else {
+      RegDelete(RunName);
+      Console.WriteLine("[9router] autostart disabled");
+    }
+  }
+
+  static void AutostartStatus() {
+    try {
+      var psi = new ProcessStartInfo("reg.exe", "query \"" + RunKey + "\" /v " + RunName);
+      psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; psi.CreateNoWindow = true;
+      var p = Process.Start(psi); string o = p.StandardOutput.ReadToEnd(); p.WaitForExit();
+      Console.Write(p.ExitCode == 0 && o.Trim().Length > 0 ? o.Trim() : "[9router] autostart: disabled");
+      Console.WriteLine();
+    } catch { Console.WriteLine("[9router] autostart: disabled"); }
+  }
+
+  static void RegAdd(string name, string value) {
+    RunReg("add \"" + RunKey + "\" /v " + name + " /t REG_SZ /d \"" + value.Replace("\"", "\\\"") + "\" /f");
+  }
+  static void RegDelete(string name) {
+    try { RunReg("delete \"" + RunKey + "\" /v " + name + " /f"); } catch { }
+  }
+  static void RunReg(string arguments) {
+    var psi = new ProcessStartInfo("reg.exe", arguments);
+    psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; psi.CreateNoWindow = true;
+    var p = Process.Start(psi); p.WaitForExit();
+    if (p.ExitCode != 0) throw new Exception("reg.exe exited " + p.ExitCode);
+  }
+
+  static int GetPort(string[] args) {
+    for (int i = 0; i < args.Length; i++) {
+      if (args[i] == "--port" && i + 1 < args.Length) { int p; if (int.TryParse(args[i + 1], out p) && p > 0) return p; }
+      if (args[i].StartsWith("--port=")) { int p; if (int.TryParse(args[i].Substring(7), out p) && p > 0) return p; }
+    }
+    int pe; if (int.TryParse(Env("PORT"), out pe) && pe > 0) return pe;
+    return 20128;
+  }
+  static bool Has(string[] args, string flag) { for (int i = 0; i < args.Length; i++) if (args[i] == flag) return true; return false; }
+  static string Env(string k) { return Environment.GetEnvironmentVariable(k) ?? ""; }
+  static string EnvOr(string k, string fb) { string v = Env(k); return v.Length > 0 ? v : fb; }
+  static string Q(string s) { return s.IndexOf(' ') >= 0 ? "\"" + s + "\"" : s; }
+  static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch {} }
+  static void TryDeleteDir(string p) { try { if (Directory.Exists(p)) Directory.Delete(p, true); } catch {} }
+  static void Die(string msg) {
+    Console.Error.WriteLine("[9router] " + msg);
+    if (!Environment.UserInteractive) Environment.Exit(1);
+    Console.Error.WriteLine("[9router] press Enter to close");
+    try { Console.ReadLine(); } catch { Thread.Sleep(30000); }
+    Environment.Exit(1);
+  }
+}
