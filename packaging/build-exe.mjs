@@ -131,8 +131,21 @@ async function ensureBun(dest) {
   }
   const unpacked = join(cacheDir, "bun");
   rmSync(unpacked, { recursive: true, force: true });
-  await powershell("Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + unpacked + "' -Force");
-  copyFileSync(join(unpacked, "bun-windows-x64", "bun.exe"), dest);
+  // 2-arg .NET overload works on both PS 5.1 and pwsh 7 (Expand-Archive's 3-arg
+  // ZipFileExtensions call breaks on the pwsh 7 runner). Destination must not exist.
+  await powershell(
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[System.IO.Compression.ZipFile]::ExtractToDirectory('" + zip + "','" + unpacked + "')",
+  );
+  const bun = join(unpacked, "bun-windows-x64", "bun.exe");
+  if (!existsSync(bun)) {
+    // layout guard: search, then fail loud instead of copying a missing path
+    const found = readdirSync(unpacked, { recursive: true }).find((p) => String(p).endsWith("bun.exe"));
+    if (!found) throw new Error("bun.exe not found inside " + zip);
+    copyFileSync(join(unpacked, String(found)), dest);
+  } else {
+    copyFileSync(bun, dest);
+  }
   console.log("[exe] bun downloaded");
 }
 
