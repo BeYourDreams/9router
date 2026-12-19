@@ -17,13 +17,12 @@ const args = process.argv.slice(2); // SEA: argv[0] and argv[1] are both the exe
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME = "9Router";
 
-function stop(message) {
+function stop(message, code = 1) {
   console.error("[9router] " + message);
-  if (!process.stdin.isTTY) process.exit(1);
-  // double-clicked: leave the window readable instead of vanishing
+  // ponytail: always keep console readable on error (double-click may have no TTY); 30s timeout avoids hanging automation. Ceiling: keeps a dead window; upgrade: log file.
   console.error("[9router] press Enter to close");
-  setTimeout(() => process.exit(1), 30000).unref();
-  process.stdin.once("data", () => process.exit(1));
+  setTimeout(() => process.exit(code), 30000).unref();
+  try { process.stdin.resume(); process.stdin.once("data", () => process.exit(code)); } catch { process.exit(code); }
 }
 
 // ponytail: reg.exe is the native per-user autostart knob; ceiling is a console window on login (upgrade: GUI-subsystem wrapper).
@@ -85,4 +84,9 @@ if (!noBrowser) (async () => {
   }).unref();
 })();
 
-child.on("exit", (code) => process.exit(code === null ? 1 : code));
+child.on("error", (err) => stop("failed to start node: " + err.message));
+child.on("exit", (code) => {
+  const c = code === null ? 1 : code;
+  if (c !== 0) stop("server exited (code " + c + ")", c);
+  else process.exit(0);
+});
