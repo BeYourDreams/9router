@@ -157,28 +157,6 @@ function runBunInstallScripts() {
   }
 }
 
-// A machine with no npm at all (portable node, stripped image): bun's own
-// installer needs neither npm nor a global prefix, and lands in ~/.bun/bin,
-// which is already a candidate above.
-function runBunOfficialInstaller() {
-  try {
-    if (IS_WIN) {
-      execFileSync("powershell.exe", [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        "[Net.ServicePointManager]::SecurityProtocol='Tls12'; irm bun.sh/install.ps1 | iex",
-      ], { stdio: "ignore", windowsHide: true, timeout: 300000 });
-    } else {
-      execFileSync("bash", ["-c", "curl -fsSL https://bun.sh/install | bash"], {
-        stdio: "ignore",
-        timeout: 300000,
-      });
-    }
-  } catch {}
-}
-
 function extractZip(zip, dir) {
   // bsdtar (Windows 10+, macOS) reads zip; GNU tar does not, so try unzip too.
   for (const [cmd, args] of [["tar", ["-xf", zip, "-C", dir]], ["unzip", ["-o", "-q", zip, "-d", dir]]]) {
@@ -238,7 +216,8 @@ async function installBun() {
   if (bin && (await bunRuns(bin))) return bin;
   bin = await downloadBun();
   if (bin) return bin;
-  runBunOfficialInstaller();
+  // No official installer fallback: it pulls from github.com directly.
+  // Our mirror download (gh-proxy.com/ghproxy.net) is the accelerated path.
   return resolveBunBinSync();
 }
 
