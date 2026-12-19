@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
 const PRODUCTION_PORT = 20128;
-const FALLBACK_PORT = 20127;
 
 const assetName = (tag) => '9router-standalone-' + tag + '.tar.gz';
 
@@ -312,9 +311,11 @@ async function update(opts) {
 }
 
 async function start(releaseDir, opts) {
-  const explicitPort = portNumber(opts.port) || portNumber(process.env.PORT);
-  let port = explicitPort;
-  if (!port) port = (await portOccupied(PRODUCTION_PORT)) ? FALLBACK_PORT : PRODUCTION_PORT;
+  // No silent fallback to a second port: two instances share DATA_DIR
+  // (%APPDATA%\9router) and the settings row is one JSON blob, so whichever
+  // writes last reverts the other's config. `--port 20127` stays the explicit
+  // opt-in for a test instance.
+  const port = portNumber(opts.port) || portNumber(process.env.PORT) || PRODUCTION_PORT;
   if (await portOccupied(port)) {
     console.log('[9router] port ' + port + ' is already serving; nothing started (existing instance untouched).');
     return;

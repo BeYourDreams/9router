@@ -1,5 +1,16 @@
 ## Development / verification workflow (required)
 
+0. **Every test, probe and verification run uses port 20127 — never 20128.**
+
+   > ⛔ **HARD RULE (user-mandated): testing is unified on 20127.** 20128 is the
+   > long-lived instance with real configuration and data. A second copy on any
+   > other port shares `%APPDATA%\9router`, and the settings row is a single JSON
+   > blob — whichever instance writes last silently reverts the other's config.
+   > Start a test instance only as `npm run dev -- --sandbox --port 20127` or
+   > `node scripts/start-server.mjs --sandbox --port 20127`, verify against
+   > `http://localhost:20127`, then stop it. Never start a copy just because
+   > 20128 is busy.
+
 1. **Never stop or build over the instance on 20128. Use `--sandbox`.**
 
    > ⛔ **HARD RULE (user-mandated): ABSOLUTELY FORBIDDEN to kill, taskkill, or
