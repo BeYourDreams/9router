@@ -3,6 +3,7 @@
 //
 //   node packaging/build-exe.mjs
 //   node packaging/build-exe.mjs --app-dir .next-sandbox/standalone --tag v0.0.0-test --no-zip --no-bun
+//   node packaging/build-exe.mjs --slim --app-dir .next-sandbox/standalone   # tiny exe, downloads node+bun on first run
 //
 // Layout produced in --out (default product/9router-win-x64, already gitignored):
 //   9router.exe                  Node SEA launcher — the Node runtime is inside this file
@@ -36,15 +37,18 @@ const BUN_BASES = [
 ];
 
 function parseArgs(argv) {
-  const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "" };
+  const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "", slim: false, nodeVersion: "", prebaked: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-zip") out.zip = false;
     else if (arg === "--no-bun") out.bun = false;
+    else if (arg === "--slim") out.slim = true;
+    else if (arg === "--prebaked") out.prebaked = true;
     else if (arg === "--app-dir") out.appDir = argv[++i];
     else if (arg === "--out") out.out = argv[++i];
     else if (arg === "--tag") out.tag = argv[++i];
     else if (arg === "--bun") out.bunPath = argv[++i];
+    else if (arg === "--node-version") out.nodeVersion = argv[++i];
     else throw new Error("Unknown argument: " + arg);
   }
   return out;
@@ -167,13 +171,48 @@ async function buildSea(outExe) {
   console.log("[exe] " + outExe);
 }
 
+/** Slim 9router.exe: tiny C# bootstrapper; downloads node/bun on first run via mirrors. */
+async function buildSlimExe(outExe) {
+  const csc = findCsc();
+  if (!csc) throw new Error("csc.exe not found (needs Windows .NET Framework). Install .NET Framework or use non-slim build.");
+  const srcPath = resolve(PROJECT_ROOT, "packaging", "launcher.cs");
+  let source = readFileSync(srcPath, "utf8");
+  // ponytail: default to latest stable build. Override with --node-version (e.g. v22.14.0) or env NINEROUTER_NODE_CHANNEL.
+  const nodeVersion = opts.nodeVersion || "latest";
+  source = source.replace("__NODE_VERSION__", nodeVersion);
+  source = source.replace("__BUN_VERSION__", ""); // "" => latest/download
+  const stage = join(outDir, ".slim");
+  mkdirSync(stage, { recursive: true });
+  const patched = join(stage, "launcher.cs");
+  writeFileSync(patched, source);
+  await run(csc, ["/nologo", "/optimize+", "/target:exe", "/out:" + outExe, "/r:System.IO.Compression.FileSystem.dll", "/r:System.IO.Compression.dll", patched]);
+  rmSync(stage, { recursive: true, force: true });
+  console.log("[exe] slim " + outExe + " (node " + nodeVersion + ", bun latest)");
+}
+
+function findCsc() {
+  const win = process.env.SystemRoot || process.env.windir || "C:\\Windows";
+  for (const fw of ["Framework64", "Framework"]) {
+    const base = join(win, "Microsoft.NET", fw);
+    try {
+      const vers = readdirSync(base).filter((n) => /^v\d/.test(n)).sort();
+      for (let i = vers.length - 1; i >= 0; i--) {
+        const p = join(base, vers[i], "csc.exe");
+        if (existsSync(p)) return p;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 const opts = parseArgs(process.argv.slice(2));
 const appDir = resolve(PROJECT_ROOT, opts.appDir);
 const outDir = resolve(PROJECT_ROOT, opts.out);
 const tag = opts.tag || "v" + JSON.parse(readFileSync(join(PROJECT_ROOT, "package.json"), "utf8")).version;
 
 if (process.platform !== "win32") throw new Error("the bundle is Windows-only");
-if (!existsSync(join(appDir, "custom-server.js"))) {
+const needApp = !(opts.slim && !opts.prebaked);
+if (needApp && !existsSync(join(appDir, "custom-server.js"))) {
   throw new Error("no standalone build at " + appDir + " — run: npm run build" + (opts.appDir.includes("sandbox") ? " -- --sandbox" : ""));
 }
 
@@ -182,23 +221,40 @@ mkdirSync(outDir, { recursive: true });
 
 // 1. one pre-extracted release. Materialize the turbopack alias links first: the copy
 //    must never create Windows symlinks (EPERM without developer mode).
-materializeAliasLinks(appDir);
-const releaseDir = join(outDir, ".releases", tag);
-rmSync(releaseDir, { recursive: true, force: true });
-cpSync(appDir, releaseDir, { recursive: true, dereference: true });
-writeFileSync(join(outDir, ".releases", ".current"), tag + "\n");
+const releasesDir = join(outDir, ".releases");
+mkdirSync(releasesDir, { recursive: true });
+if (opts.slim && !opts.prebaked) {
+  // ponytail: slim package downloads node/bun AND the release on first run via mirrors.
+  rmSync(releasesDir, { recursive: true, force: true });
+  mkdirSync(releasesDir, { recursive: true });
+  console.log("[exe] slim mode: no prebaked release (downloaded on first run)");
+} else {
+  materializeAliasLinks(appDir);
+  const releaseDir = join(releasesDir, tag);
+  rmSync(releaseDir, { recursive: true, force: true });
+  cpSync(appDir, releaseDir, { recursive: true, dereference: true });
+  writeFileSync(join(releasesDir, ".current"), tag + "\n");
+}
 
 // 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
 mkdirSync(join(outDir, "scripts"), { recursive: true });
 copyFileSync(join(PROJECT_ROOT, "scripts", "update-and-start.mjs"), join(outDir, "scripts", "update-and-start.mjs"));
+for (const name of ["enable-autostart.cmd", "disable-autostart.cmd"]) {
+  const f = join(PROJECT_ROOT, "packaging", name);
+  if (existsSync(f)) copyFileSync(f, join(outDir, name));
+}
 
-// 3. runtimes
+// 3. runtimes + exe
 mkdirSync(join(outDir, "runtime"), { recursive: true });
-copyFileSync(process.execPath, join(outDir, "runtime", "node.exe"));
-await ensureBun(join(outDir, "runtime", "bun.exe"));
-
-// 4. the exe
-await buildSea(join(outDir, "9router.exe"));
+if (opts.slim) {
+  // ponytail: ship no node/bun; the slim exe downloads them on first run via mirrors.
+  console.log("[exe] slim mode: node/bun will be downloaded on first run");
+  await buildSlimExe(join(outDir, "9router.exe"));
+} else {
+  copyFileSync(process.execPath, join(outDir, "runtime", "node.exe"));
+  await ensureBun(join(outDir, "runtime", "bun.exe"));
+  await buildSea(join(outDir, "9router.exe"));
+}
 
 // 5. zip
 if (opts.zip) {

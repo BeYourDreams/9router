@@ -4,7 +4,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
@@ -30,6 +30,7 @@ function parseArgs(argv) {
     else if (arg === '--update-only') out.updateOnly = true;
     else if (arg === '--direct') out.direct = true;
     else if (arg === '--yes' || arg === '-y') out.yes = true;
+    else if (arg === '--no-browser') {} // accepted for compat; browser open is owned by the exe launcher
     else if (arg === '--tag' || arg === '--port' || arg === '--repo') {
       const value = argv[++i];
       if (!value) throw new Error(arg + ' needs a value');
@@ -235,12 +236,17 @@ async function fetchArtifact(opts, releasesDir, tag, attempt) {
 
 async function applyUpdate(opts, releasesDir, tag, attempt) {
   console.log('[9router] update attempt ' + attempt + '/3');
-  try {
-    git(['fetch', '--tags', '--prune'], opts.projectRoot);
-    git(['pull', '--ff-only'], opts.projectRoot);
-  } catch (error) {
-    if (!opts.updateOnly) throw error;
-    console.warn('[9router] background git sync skipped: ' + error.message);
+  const hasGit = existsSync(join(opts.projectRoot, '.git'));
+  if (hasGit) {
+    try {
+      git(['fetch', '--tags', '--prune'], opts.projectRoot);
+      git(['pull', '--ff-only'], opts.projectRoot);
+    } catch (error) {
+      if (!opts.updateOnly) throw error;
+      console.warn('[9router] background git sync skipped: ' + error.message);
+    }
+  } else {
+    console.log('[9router] no git repo; skipping source sync');
   }
   return fetchArtifact(opts, releasesDir, tag, attempt);
 }
@@ -257,10 +263,36 @@ async function tryArtifact(opts, releasesDir, tag) {
   throw last;
 }
 
-function finishUpdate(release, opts, releasesDir) {
+function pruneOldReleases(releasesDir, keepTags, activeDir) {
+  // ponytail: keep current + 1 previous backup for rollback. Ceiling: no version pin/restore command.
+  const norm = (t) => t.replace(/[\\\/]/g, '_');
+  const keep = new Set(keepTags.filter(Boolean).map(norm));
+  let entries;
+  try { entries = readdirSync(releasesDir, { withFileTypes: true }); } catch { return; }
+  const dirs = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.tmp-'))
+    .map((e) => ({ name: e.name, full: join(releasesDir, e.name) }));
+  // No explicit backup named: preserve the newest other dir as the single backup.
+  if (keepTags.filter(Boolean).length < 2) {
+    const others = dirs.filter((d) => !keep.has(d.name) && !(activeDir && resolve(activeDir) === resolve(d.full)));
+    others.sort((a, b) => {
+      try { return (lstatSync(b.full).mtimeMs || 0) - (lstatSync(a.full).mtimeMs || 0); } catch { return b.name.localeCompare(a.name); }
+    });
+    if (others[0]) keep.add(others[0].name);
+  }
+  for (const d of dirs) {
+    if (keep.has(d.name)) continue;
+    if (activeDir && resolve(activeDir) === resolve(d.full)) continue;
+    try { rmSync(d.full, { recursive: true, force: true }); console.log('[9router] pruned old release: ' + d.name); } catch (err) { console.warn('[9router] prune skipped ' + d.name + ': ' + err.message); }
+  }
+}
+
+function finishUpdate(release, opts, releasesDir, previousTag) {
   const envFile = join(opts.projectRoot, '.env');
   if (existsSync(envFile)) cpSync(envFile, join(release.releaseDir, '.env'), { force: true });
   writeFileSync(join(releasesDir, '.current'), release.tag + '\n');
+  const backup = previousTag && previousTag !== release.tag ? previousTag : null;
+  pruneOldReleases(releasesDir, [release.tag, backup].filter(Boolean), process.env.NINEROUTER_ACTIVE_RELEASE_DIR);
   console.log('[9router] ready: ' + release.tag + ' -> ' + release.releaseDir);
   return release;
 }
@@ -286,12 +318,16 @@ async function update(opts) {
   }
   if (opts.skipPull || !latest || previous?.tag === latest) {
     const release = previous ?? await tryArtifact(opts, releasesDir, latest);
-    return finishUpdate(release, opts, releasesDir);
+    if (previous && release.tag === previous.tag) {
+      pruneOldReleases(releasesDir, [release.tag], process.env.NINEROUTER_ACTIVE_RELEASE_DIR);
+      return release;
+    }
+    return finishUpdate(release, opts, releasesDir, previous?.tag);
   }
   if (!opts.yes && !await confirmUpdate(latest, previous?.tag || 'none')) {
     if (!previous) throw new Error('update declined and no previous release is available');
     console.log('[9router] update skipped; using ' + previous.tag);
-    return finishUpdate(previous, opts, releasesDir);
+    return finishUpdate(previous, opts, releasesDir, null);
   }
   let release = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -307,10 +343,19 @@ async function update(opts) {
     console.log('[9router] update failed after 3 attempts; using ' + previous.tag);
     release = previous;
   }
-  return finishUpdate(release, opts, releasesDir);
+  return finishUpdate(release, opts, releasesDir, previous?.tag);
 }
 
-async function start(releaseDir, opts) {
+function autoUpdateIntervalMs() {
+  // ponytail: minutes; default 10. 0 disables. Ceiling: no jitter (single local instance).
+  if (process.env.NINEROUTER_AUTO_UPDATE === '0') return 0;
+  const raw = process.env.NINEROUTER_AUTO_UPDATE_INTERVAL_MIN;
+  if (raw === '0') return 0;
+  const min = Number.parseInt(raw || '', 10);
+  return (Number.isFinite(min) && min > 0 ? min : 10) * 60 * 1000;
+}
+
+async function start(initialRelease, opts) {
   // No silent fallback to a second port: two instances share DATA_DIR
   // (%APPDATA%\9router) and the settings row is one JSON blob, so whichever
   // writes last reverts the other's config. `--port 20127` stays the explicit
@@ -321,19 +366,82 @@ async function start(releaseDir, opts) {
     return;
   }
 
-  materializeAliasLinks(join(releaseDir, '.next', 'node_modules'));
-  console.log('[9router] starting http://localhost:' + port + ' from ' + releaseDir);
-  await run(process.execPath, ['custom-server.js'], {
-    cwd: releaseDir,
-    env: {
+  let release = initialRelease;
+  let child = null;
+  let stopping = false;
+  let restartWanted = false;
+  let updating = false;
+
+  const spawnServer = () => {
+    materializeAliasLinks(join(release.releaseDir, '.next', 'node_modules'));
+    console.log('[9router] starting http://localhost:' + port + ' from ' + release.releaseDir);
+    process.env.NINEROUTER_ACTIVE_RELEASE_DIR = release.releaseDir;
+    const env = {
       ...process.env,
       PORT: String(port),
       HOSTNAME: process.env.HOSTNAME || '127.0.0.1',
       NODE_ENV: 'production',
       NEXT_TELEMETRY_DISABLED: '1',
       NEXT_PUBLIC_BASE_URL: process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
-    },
-  });
+      NINEROUTER_ACTIVE_RELEASE_DIR: release.releaseDir,
+    };
+    child = spawn(process.execPath, ['custom-server.js'], { cwd: release.releaseDir, env, stdio: 'inherit', windowsHide: true });
+    return child;
+  };
+
+  const killChild = async () => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill();
+    await Promise.race([new Promise((done) => child.once('exit', done)), new Promise((done) => setTimeout(done, 5000))]);
+  };
+
+  const onSignal = async () => { stopping = true; await killChild(); process.exit(0); };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+
+  const maybeAutoUpdate = async () => {
+    if (updating || stopping) return;
+    updating = true;
+    try {
+      const next = await update({ ...opts, yes: true, check: false, skipPull: false });
+      if (next && next.tag !== release.tag) {
+        console.log('[9router] hot reload -> ' + next.tag);
+        release = next;
+        restartWanted = true;
+        await killChild();
+      }
+    } catch (error) {
+      console.warn('[9router] auto-update skipped: ' + error.message);
+    } finally {
+      updating = false;
+    }
+  };
+
+  const intervalMs = opts.autoUpdate ? autoUpdateIntervalMs() : 0;
+  let timer = null;
+  if (intervalMs > 0) {
+    console.log('[9router] auto-update every ' + Math.round(intervalMs / 60000) + ' min (set NINEROUTER_AUTO_UPDATE=0 or NINEROUTER_AUTO_UPDATE_INTERVAL_MIN=0 to disable)');
+    timer = setInterval(() => { void maybeAutoUpdate(); }, intervalMs);
+    if (timer.unref) timer.unref();
+  }
+
+  try {
+    while (!stopping) {
+      restartWanted = false;
+      const c = spawnServer();
+      const code = await new Promise((done, fail) => {
+        c.once('error', fail);
+        c.once('exit', (code, signal) => done(signal ? 1 : (code ?? 1)));
+      });
+      if (stopping) return;
+      if (restartWanted) continue;
+      if (code === 0) return;
+      console.warn('[9router] server exited (' + code + '), restarting in 2s...');
+      await new Promise((done) => setTimeout(done, 2000));
+    }
+  } finally {
+    if (timer) clearInterval(timer);
+  }
 }
 
 async function freePort() {
@@ -373,25 +481,6 @@ async function waitHealthy(port, version, child, output) {
   throw new Error('self-check server did not become healthy (' + version + '):\n' + output());
 }
 
-function spawnBackgroundUpdate(opts) {
-  const releasesDir = join(opts.projectRoot, '.releases');
-  const logPath = join(releasesDir, 'background-update.log');
-  const logFd = openSync(logPath, 'a');
-  const current = currentRelease(releasesDir);
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--update-only', '--yes', '--repo', opts.repo], {
-    cwd: opts.projectRoot,
-    env: {
-      ...process.env,
-      NINEROUTER_BACKGROUND_UPDATE: '1',
-      NINEROUTER_ACTIVE_RELEASE_DIR: current ? current.releaseDir : '',
-    },
-    detached: true,
-    stdio: ['ignore', logFd, logFd],
-    windowsHide: true,
-  });
-  child.unref();
-  console.log('[9router] background update started, silent (log: ' + logPath + ')');
-}
 
 async function selfCheck() {
   const root = mkdtempSync(join(tmpdir(), '9router-launcher-'));
@@ -467,6 +556,7 @@ async function selfCheck() {
         NINEROUTER_RELEASE_API: base + '/latest',
         NINEROUTER_RELEASE_BASE: base + '/download',
         NINEROUTER_UPDATE_NO_TOKEN: '1',
+        NINEROUTER_AUTO_UPDATE: '0',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -546,17 +636,18 @@ if (args.selfCheck) {
     const releasesDir = join(PROJECT_ROOT, '.releases');
     const current = currentRelease(releasesDir);
     if (current) {
-      // Start the local build immediately; let the slow direct download run detached.
-      spawnBackgroundUpdate(opts);
-      await start(current.releaseDir, opts);
+      // Start immediately; periodic in-process update checks hot-reload to a new release.
+      await start(current, { ...opts, autoUpdate: true });
     } else {
       console.log('[9router] no local release yet; downloading before first start...');
       const release = await update({ ...opts, yes: true });
-      await start(release.releaseDir, opts);
+      await start(release, { ...opts, autoUpdate: true });
     }
   } else {
     const result = await update(opts);
-    if (!args.check) await start(result.releaseDir, opts);
+    // ponytail: --skip-pull/--no-update means no network; keep offline.
+    const autoUpdate = !args.skipPull && process.env.NINEROUTER_AUTO_UPDATE !== '0';
+    if (!args.check) await start(result, { ...opts, autoUpdate });
     else console.log('[9router] check ok: ' + result.tag);
   }
 }

@@ -5,7 +5,7 @@
 // materialization and the update itself stay in scripts/update-and-start.mjs, so the
 // exe, a source checkout and the CLI share one code path.
 
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
 const { existsSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 
@@ -14,6 +14,8 @@ const nodeExe = join(root, "runtime", "node.exe");
 const bunExe = join(root, "runtime", "bun.exe");
 const launcherScript = join(root, "scripts", "update-and-start.mjs");
 const args = process.argv.slice(2); // SEA: argv[0] and argv[1] are both the exe path
+const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_NAME = "9Router";
 
 function stop(message) {
   console.error("[9router] " + message);
@@ -24,6 +26,25 @@ function stop(message) {
   process.stdin.once("data", () => process.exit(1));
 }
 
+// ponytail: reg.exe is the native per-user autostart knob; ceiling is a console window on login (upgrade: GUI-subsystem wrapper).
+function reg(regArgs) { return execFileSync("reg.exe", regArgs, { encoding: "utf8", windowsHide: true }); }
+function autostartCommand() { return `"${process.execPath}" --no-browser`; }
+if (args.includes("--install-autostart") || args.includes("--enable-autostart")) {
+  reg(["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", autostartCommand(), "/f"]);
+  console.log("[9router] autostart enabled: " + autostartCommand());
+  process.exit(0);
+}
+if (args.includes("--remove-autostart") || args.includes("--disable-autostart") || args.includes("--uninstall-autostart")) {
+  try { reg(["delete", RUN_KEY, "/v", RUN_NAME, "/f"]); console.log("[9router] autostart disabled"); }
+  catch { console.log("[9router] autostart was not enabled"); }
+  process.exit(0);
+}
+if (args.includes("--autostart-status")) {
+  try { console.log(reg(["query", RUN_KEY, "/v", RUN_NAME]).trim()); }
+  catch { console.log("[9router] autostart: disabled"); }
+  process.exit(0);
+}
+
 if (!existsSync(nodeExe)) stop("runtime/node.exe is missing beside 9router.exe — re-extract the zip");
 if (!existsSync(launcherScript)) stop("scripts/update-and-start.mjs is missing beside 9router.exe — re-extract the zip");
 
@@ -31,11 +52,12 @@ const portFlag = args.includes("--port") ? args[args.indexOf("--port") + 1] : ""
 const port = Number(portFlag) || Number((args.find((a) => a.startsWith("--port=")) || "").slice(7)) || Number(process.env.PORT) || 20128;
 // --skip-pull is update-and-start's offline mode: serve the bundled release, no network.
 const noUpdate = args.includes("--no-update") || process.env.NINEROUTER_NO_AUTO_UPDATE === "1";
+const noBrowser = args.includes("--no-browser") || process.env.NINEROUTER_NO_BROWSER === "1";
 
 const child = spawn(
   nodeExe,
-  // --no-update is ours; update-and-start.mjs rejects unknown flags
-  [launcherScript, noUpdate ? "--skip-pull" : "--background-update", ...args.filter((a) => a !== "--no-update")],
+  // --no-update/--no-browser are ours; update-and-start.mjs rejects unknown flags
+  [launcherScript, noUpdate ? "--skip-pull" : "--background-update", ...args.filter((a) => a !== "--no-update" && a !== "--no-browser")],
   {
     cwd: root,
     stdio: "inherit",
@@ -45,7 +67,7 @@ const child = spawn(
 );
 
 // A double-click should land in the dashboard, not on a console line to copy.
-(async () => {
+if (!noBrowser) (async () => {
   for (let i = 0; i < 240 && child.exitCode === null; i++) {
     try {
       const response = await fetch("http://127.0.0.1:" + port + "/api/health", { signal: AbortSignal.timeout(1000) });
