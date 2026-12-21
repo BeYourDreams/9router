@@ -47,12 +47,27 @@ describe("config backup: provider model allow-list", () => {
 
     const narrowed = { ...backup, enabledModels: { mockprov: ["model-a"] } };
     await db.importDb(narrowed);
-    expect(await db.getDisabledModels()).toEqual({ mockprov: ["model-b", "model-c"] });
+    const disabled = await db.getDisabledModels();
+    expect(disabled.mockprov).toEqual(["model-b", "model-c"]);
+    // the allow-list is total: a provider it omits is disabled entirely
+    expect(Object.keys(disabled).length).toBeGreaterThan(1);
   });
 
   it("old backups without enabledModels leave models enabled", async () => {
     await db.disableModels("mockprov", ["model-a"]);
     await db.importDb({});
+    expect(await db.getDisabledModels()).toEqual({});
+  });
+});
+
+describe("config import/sync: combo membership alone never disables models", () => {
+  it("keeps models outside combos enabled", async () => {
+    await db.enableModels("mockprov", []);
+    const backup = await db.exportDb();
+    await db.importDb({
+      ...backup,
+      combos: [{ id: "c1", name: "combo-1", models: ["mockprov/model-a"] }],
+    });
     expect(await db.getDisabledModels()).toEqual({});
   });
 });
