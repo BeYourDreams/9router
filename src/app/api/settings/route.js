@@ -174,14 +174,6 @@ export async function PATCH(request) {
         .catch((error) => console.warn("[QoderCheckin] settings update failed:", error.message));
     }
 
-    if (Object.prototype.hasOwnProperty.call(body, "modelscopeAutoSignin")) {
-      // Load / unload the ModelScope daily auto-login scheduler to match the new opt-in set.
-      import("@/shared/services/modelscopeAutoSignin")
-        .then(({ configureModelScopeAutoSignin }) => {
-          configureModelScopeAutoSignin(settings);
-        })
-        .catch((error) => console.warn("[ModelScopeLogin] settings update failed:", error.message));
-    }
 
     const { password, oidcClientSecret, ...safeSettings } = settings;
     safeSettings.oidcConfigured = !!(safeSettings.oidcIssuerUrl && safeSettings.oidcClientId && oidcClientSecret);

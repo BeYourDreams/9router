@@ -204,7 +204,6 @@ export default function ProviderLimits() {
   const [autoPingConfigs, setAutoPingConfigs] = useState({ claude: {}, codex: {} });
   const [minimaxSigninCfg, setMinimaxSigninCfg] = useState({});
   const [codebuddySigninCfg, setCodebuddySigninCfg] = useState({});
-  const [modelscopeSigninCfg, setModelscopeSigninCfg] = useState({});
   const [qoderSigninCfg, setQoderSigninCfg] = useState({});
   const [signinSettings, setSigninSettings] = useState({});
   // Server-computed roll-up for the master switch; null until first read.
@@ -661,12 +660,10 @@ export default function ProviderLimits() {
         });
         setMinimaxSigninCfg(s?.minimaxAutoSignin || {});
         setCodebuddySigninCfg(s?.codebuddyAutoSignin || {});
-        setModelscopeSigninCfg(s?.modelscopeAutoSignin || {});
         setQoderSigninCfg(s?.qoderAutoSignin || {});
         setSigninSettings({
           minimaxAutoSignin: s?.minimaxAutoSignin || {},
           codebuddyAutoSignin: s?.codebuddyAutoSignin || {},
-          modelscopeAutoSignin: s?.modelscopeAutoSignin || {},
           qoderAutoSignin: s?.qoderAutoSignin || {},
         });
         setQuotaVisibility(s?.quotaVisibility || {});
@@ -765,25 +762,6 @@ export default function ProviderLimits() {
     }
   }, [codebuddySigninCfg, refreshAutoSigninState]);
 
-  const toggleModelscopeAutoSignin = useCallback(async (connectionId) => {
-    const previous = modelscopeSigninCfg;
-    const connections = { ...(modelscopeSigninCfg.connections || {}) };
-    connections[connectionId] = !connections[connectionId];
-    const nextCfg = { ...modelscopeSigninCfg, connections };
-    setModelscopeSigninCfg(nextCfg);
-    setSigninSettings((prev) => ({ ...prev, modelscopeAutoSignin: nextCfg }));
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ modelscopeAutoSignin: nextCfg }),
-      });
-      if (res.ok) refreshAutoSigninState();
-    } catch {
-      setModelscopeSigninCfg(previous);
-      setSigninSettings((prev) => ({ ...prev, modelscopeAutoSignin: previous }));
-    }
-  }, [modelscopeSigninCfg, refreshAutoSigninState]);
 
   const toggleQoderAutoSignin = useCallback(async (connectionId) => {
     const previous = qoderSigninCfg;
@@ -836,12 +814,10 @@ export default function ProviderLimits() {
         const s = await sRes.json();
         setMinimaxSigninCfg(s?.minimaxAutoSignin || {});
         setCodebuddySigninCfg(s?.codebuddyAutoSignin || {});
-        setModelscopeSigninCfg(s?.modelscopeAutoSignin || {});
         setQoderSigninCfg(s?.qoderAutoSignin || {});
         setSigninSettings({
           minimaxAutoSignin: s?.minimaxAutoSignin || {},
           codebuddyAutoSignin: s?.codebuddyAutoSignin || {},
-          modelscopeAutoSignin: s?.modelscopeAutoSignin || {},
           qoderAutoSignin: s?.qoderAutoSignin || {},
         });
       }
@@ -1548,26 +1524,6 @@ export default function ProviderLimits() {
                             type="button"
                             onClick={() => toggleQoderAutoSignin(conn.id)}
                             aria-label="Toggle Qoder daily credit claim"
-                            aria-pressed={on}
-                            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${on ? "text-primary" : "text-text-muted"}`}
-                          >
-                            <span className="material-symbols-outlined text-[18px]">event_available</span>
-                          </button>
-                        </Tooltip>
-                      );
-                    })()}
-                    {(getAutoSigninConfigForProvider(conn.provider)?.settingsKey === "modelscopeAutoSignin")
-                      && isAutoSigninEligible(conn) && (() => {
-                      const on = signinSettings.modelscopeAutoSignin?.connections?.[conn.id] === true;
-                      const tooltipText = on
-                        ? "Daily auto-login is on. The 魔粒 daily reward is granted automatically once per day. Click to turn off."
-                        : "Daily auto-login (每日自动登录领魔粒): auto-claim the daily 200 (+50 Aliyun-bound) 魔粒 once per day. Click to turn on.";
-                      return (
-                        <Tooltip text={tooltipText}>
-                          <button
-                            type="button"
-                            onClick={() => toggleModelscopeAutoSignin(conn.id)}
-                            aria-label="Toggle ModelScope daily auto-login"
                             aria-pressed={on}
                             className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${on ? "text-primary" : "text-text-muted"}`}
                           >

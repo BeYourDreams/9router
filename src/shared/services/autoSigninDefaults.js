@@ -1,5 +1,5 @@
 // Opt a newly created connection into its daily check-in (每日自动签到) by
-// default, so a fresh MiniMax Code / CodeBuddy / ModelScope account starts
+// default, so a fresh MiniMax Code / CodeBuddy / Qoder account starts
 // claiming its daily reward without the user flipping a toggle.
 //
 // Called from the connection repo *after* a row is created (never on update —
@@ -122,12 +122,7 @@ export async function backfillDefaultOptIns(deps) {
         .then(({ configureQoderAutoSignin }) => configureQoderAutoSignin(saved))
         .catch(() => {});
     }
-    if (patch.modelscopeAutoSignin) {
-      import("@/shared/services/modelscopeAutoSignin")
-        .then(({ configureModelScopeAutoSignin }) => configureModelScopeAutoSignin(saved))
-        .catch(() => {});
-    }
-    console.log(`[AutoSignin] backfilled default opt-in for ${
+        console.log(`[AutoSignin] backfilled default opt-in for ${
       Object.values(patch).reduce((n, cfg) => n + Object.keys(cfg.connections).length, 0)
     } connection(s)`);
     return patch;
