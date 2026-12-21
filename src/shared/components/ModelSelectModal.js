@@ -13,6 +13,8 @@ import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilte
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { translate } from "@/i18n/runtime";
 import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
+import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
+import { publicCatalogProviders, mergePublicCatalogModels } from "@/shared/utils/publicCatalogModels";
 
 // Provider order: OAuth first, then Free Tier, then API Key (matches dashboard/providers)
 const PROVIDER_ORDER = [
@@ -65,6 +67,34 @@ function useLiveProviderModels(isOpen, connectionIds, label) {
   }, [isOpen, idsKey, label]);
 
   return models;
+}
+
+// No-auth providers publish a public model API (registry `modelsFetcher`). Their
+// static `models` array is only a seed and lags upstream — OpenCode Free still
+// shipped 4 ids while the live free lane serves 11 — so a served model such as
+// oc/mimo-v2.6-flash-free (the capacity adapter's default) had no picker entry and
+// landed in "Not in list". Same proxied + cached fetch the provider page uses.
+function usePublicCatalogModels(isOpen, sources) {
+  const [catalogs, setCatalogs] = useState({});
+
+  useEffect(() => {
+    if (!isOpen || sources.length === 0) return undefined;
+
+    let cancelled = false;
+    Promise.all(sources.map(async ({ id, fetcher }) => [id, await fetchSuggestedModels(fetcher)]))
+      .then((entries) => {
+        if (cancelled) return;
+        setCatalogs(Object.fromEntries(entries.filter(([, models]) => models.length > 0)));
+      })
+      .catch((error) => {
+        // Keep the static seed when a public catalogue is unavailable.
+        console.warn("Unable to load public model catalogues for selector:", error);
+      });
+
+    return () => { cancelled = true; };
+  }, [isOpen, sources]);
+
+  return catalogs;
 }
 
 export default function ModelSelectModal({
@@ -143,11 +173,15 @@ export default function ModelSelectModal({
     return map;
   }, [filteredActiveProviders]);
   const cursorConnectionIds = liveConnectionIdsByProvider.cursor;
+  const clineConnectionIds = liveConnectionIdsByProvider.cline;
+  const clinepassConnectionIds = liveConnectionIdsByProvider.clinepass;
   const zedConnectionIds = liveConnectionIdsByProvider.zed;
   const claudeConnectionIds = liveConnectionIdsByProvider.claude;
   const commandcodeConnectionIds = liveConnectionIdsByProvider.commandcode;
 
   const cursorModels = useLiveProviderModels(isOpen, cursorConnectionIds, "Cursor");
+  const clineModels = useLiveProviderModels(isOpen, clineConnectionIds, "Cline");
+  const clinepassModels = useLiveProviderModels(isOpen, clinepassConnectionIds, "Cline Pass");
   const zedModels = useLiveProviderModels(isOpen, zedConnectionIds, "Zed");
   const claudeModels = useLiveProviderModels(isOpen, claudeConnectionIds, "Claude");
   const commandcodeModels = useLiveProviderModels(isOpen, commandcodeConnectionIds, "CommandCode");
@@ -219,6 +253,13 @@ export default function ModelSelectModal({
 
   const allProviders = useMemo(() => ({ ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS }), []);
 
+  // Live public catalogues of the no-auth providers that publish one.
+  const publicCatalogSources = useMemo(
+    () => publicCatalogProviders(allProviders, NO_AUTH_PROVIDER_IDS),
+    [allProviders],
+  );
+  const publicCatalogs = usePublicCatalogModels(isOpen, publicCatalogSources);
+
   // Unfiltered provider catalog: every model the picker can resolve for a visible
   // provider, BEFORE the disable/enable filters that groupedModels applies below.
   // The "Remove Missing" oracle needs this - a disabled model still exists upstream.
@@ -228,6 +269,8 @@ export default function ModelSelectModal({
     // its connection ids above, not another ternary.
     const liveModelsByProvider = {
       cursor: cursorModels,
+      cline: clineModels,
+      clinepass: clinepassModels,
       zed: zedModels,
       claude: claudeModels,
       commandcode: commandcodeModels,
@@ -328,13 +371,21 @@ export default function ModelSelectModal({
             if (supports) combined = [{ id: providerId, name: providerInfo.name, value: alias }];
           }
         } else {
-          // LLM/null kind: merge hardcoded models (e.g. mimo-free → mimo-auto) with user-added models
+          // LLM/null kind: merge hardcoded models (e.g. mimo-free → mimo-auto) with user-added models.
+          // A passthrough provider may also expose a live per-account catalog (commandcode): prefer it
+          // over the static seed, same as buildModelGroups. No-auth providers (oc/ocfv2/...) publish a
+          // public catalogue that drifts from the seed — merge it additively so live-served ids are pickable.
+          const liveProviderModels = Array.isArray(liveModelsByProvider[providerId]) ? liveModelsByProvider[providerId] : [];
           const registeredLlms = customRegisteredModels.filter((m) => !getModelKind(m) || getModelKind(m) === "llm");
           const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
-          const hardcoded = getModelsByProviderId(providerId)
-            .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
-            .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
-            .filter((m) => !seen.has(m.value));
+          const hardcoded = mergePublicCatalogModels({
+            alias,
+            rows: (liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId))
+              .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
+              .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
+              .filter((m) => !seen.has(m.value)),
+            catalog: (publicCatalogs[providerId] || []).filter((m) => !seen.has(`${alias}/${m.id}`)),
+          });
           combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
         }
 
@@ -429,7 +480,7 @@ export default function ModelSelectModal({
     });
 
     return groups;
-  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, zedModels]);
+  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, clineModels, clinepassModels, zedModels, claudeModels, commandcodeModels, publicCatalogs]);
 
   // Display list: drop models the user disabled per provider, or that a connection
   // whitelisted away.
