@@ -67,11 +67,6 @@ export async function PUT(request) {
         .then(({ configureQoderAutoSignin }) => configureQoderAutoSignin(saved))
         .catch((e) => console.warn("[QoderCheckin] bulk configure failed:", e.message));
     }
-    if (patch.modelscopeAutoSignin) {
-      import("@/shared/services/modelscopeAutoSignin")
-        .then(({ configureModelScopeAutoSignin }) => configureModelScopeAutoSignin(saved))
-        .catch((e) => console.warn("[ModelScopeLogin] bulk configure failed:", e.message));
-    }
 
     return NextResponse.json(summarizeAutoSignin(connections, saved), { headers: RESPONSE_HEADERS });
   } catch (error) {

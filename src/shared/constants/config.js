@@ -99,10 +99,6 @@ export const CODEBUDDY_AUTOSIGNIN_CONFIG = {
   providers: ["codebuddy-cn", "codebuddy-intl"],
 };
 
-// ModelScope 魔搭 daily auto-login (每日自动登录领取魔粒): one authenticated
-// Magicube call per local calendar day per opted-in account. The daily reward
-// (200 基础 + 50 绑定阿里云, 当日有效) is granted on login, so the call *is* the
-// claim — see open-sse/services/modelscopeMagicube.js for the endpoints.
 // Qoder daily credit claim (每日签到领 100 Credits): the IDE's growth-page
 // campaign drops a claimable daily campaign per account (100 credits, valid 30
 // days, resets 10:00 UTC+8) — see open-sse/services/qoderCheckin.js.
@@ -114,13 +110,6 @@ export const QODER_AUTOSIGNIN_CONFIG = {
   providers: ["qoder", "qoder-cn"],
 };
 
-export const MODELSCOPE_AUTOSIGNIN_CONFIG = {
-  settingsKey: "modelscopeAutoSignin",  // { enabled, connections: { [id]: true } }
-  tickIntervalMs: 60 * 60 * 1000,        // hourly tick; the per-day gate dedupes logins
-  dayAnchorLocalHour: 0,                 // rollover at local midnight
-  failureCooldownMs: 30 * 60 * 1000,     // do not hammer after a failed login
-  providers: ["modelscope"],
-};
 
 // The daily check-in family, in the order the dashboard lists it. Every entry
 // shares the scheduler shape above: an hourly tick, a per-connection opt-in map
@@ -130,7 +119,6 @@ export const MODELSCOPE_AUTOSIGNIN_CONFIG = {
 export const AUTO_SIGNIN_CONFIGS = [
   MINIMAX_AUTOSIGNIN_CONFIG,
   CODEBUDDY_AUTOSIGNIN_CONFIG,
-  MODELSCOPE_AUTOSIGNIN_CONFIG,
   QODER_AUTOSIGNIN_CONFIG,
 ];
 
@@ -143,7 +131,6 @@ export const AUTO_SIGNIN_AUTH_TYPES = {
   "minimax-code-global": ["oauth", "mcode-lease"],
   "codebuddy-cn": ["oauth", "apikey"],
   "codebuddy-intl": ["oauth", "apikey"],
-  modelscope: ["apikey"],
   // Qoder's claim needs the device-flow OAuth token (a PAT cannot read the
   // campaign list).
   qoder: ["oauth"],
@@ -151,7 +138,7 @@ export const AUTO_SIGNIN_AUTH_TYPES = {
 };
 
 // Daily check-in is ON for newly added accounts: a fresh MiniMax Code /
-// CodeBuddy / ModelScope connection is opted in at creation time, so the user
+// CodeBuddy / Qoder connection is opted in at creation time, so the user
 // never has to remember to flip a per-account toggle. An explicit `false`
 // written by the user (single toggle, or the master switch) always wins and is
 // never overwritten — only the *absence* of an entry falls back to this default.

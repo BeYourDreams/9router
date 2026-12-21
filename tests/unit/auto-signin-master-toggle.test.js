@@ -1,6 +1,6 @@
 // The "Auto check-in" master switch on the quota page: one toggle turns the
 // daily check-in on (or off) for every eligible MiniMax Code / CodeBuddy /
-// ModelScope connection at once, and the per-day gate holds after an off→on
+// Qoder connection at once, and the per-day gate holds after an off→on
 // round-trip so nothing is claimed twice in one local day.
 import { describe, expect, it, vi } from "vitest";
 
@@ -12,7 +12,6 @@ import {
 } from "../../src/shared/services/autoSigninBulk.js";
 import { checkinConnection as checkinMinimax, localDayKey } from "../../src/shared/services/minimaxAutoSignin.js";
 import { checkinConnection as checkinCodebuddy } from "../../src/shared/services/codebuddyAutoSignin.js";
-import { loginConnection as checkinModelscope } from "../../src/shared/services/modelscopeAutoSignin.js";
 
 const CONNS = [
   { id: "mm-cn", provider: "minimax-code", authType: "oauth" },
@@ -30,14 +29,12 @@ const CONNS = [
 const SETTINGS = {
   minimaxAutoSignin: { connections: { "mm-cn": true } },
   codebuddyAutoSignin: {},
-  modelscopeAutoSignin: { enabled: true, connections: {} },
-};
+  };
 
 describe("auto check-in eligibility", () => {
   it("maps a provider back to its check-in family", () => {
     expect(getAutoSigninConfigForProvider("minimax-code-global").settingsKey).toBe("minimaxAutoSignin");
     expect(getAutoSigninConfigForProvider("codebuddy-intl").settingsKey).toBe("codebuddyAutoSignin");
-    expect(getAutoSigninConfigForProvider("modelscope").settingsKey).toBe("modelscopeAutoSignin");
     expect(getAutoSigninConfigForProvider("claude")).toBeNull();
   });
 
@@ -57,12 +54,10 @@ describe("auto check-in eligibility", () => {
     const on = buildAutoSigninPatch(CONNS, SETTINGS, true);
     expect(Object.keys(on).sort()).toEqual([
       "codebuddyAutoSignin",
-      "minimaxAutoSignin",
-      "modelscopeAutoSignin",
+      "minimaxAutoSignin"
     ]);
     expect(on.minimaxAutoSignin.connections).toEqual({ "mm-cn": true, "mm-global": true, "mm-lease": true });
     expect(on.codebuddyAutoSignin.connections).toEqual({ "cb-cn": true, "cb-intl": true });
-    expect(on.modelscopeAutoSignin.connections).toEqual({ ms: true });
     expect(on.codebuddyAutoSignin.enabled).toBe(true);
 
     const off = buildAutoSigninPatch(CONNS, on, false);
@@ -92,9 +87,6 @@ describe("auto check-in eligibility", () => {
   });
 
   it("skips families the page has no eligible connection for", () => {
-    const onlyModelscope = CONNS.filter((c) => c.provider === "modelscope");
-    const patch = buildAutoSigninPatch(onlyModelscope, {}, true);
-    expect(Object.keys(patch)).toEqual(["modelscopeAutoSignin"]);
     expect(buildAutoSigninPatch([], {}, true)).toEqual({});
   });
 });
@@ -144,16 +136,6 @@ it("MiniMax: a sealed day is not re-polled", async () => {
     expect(signin).not.toHaveBeenCalled();
   });
 
-  it("ModelScope: a touched day is not re-polled", async () => {
-    const signin = vi.fn();
-    const r = await checkinModelscope(
-      { id: "z", provider: "modelscope", modelscopeLastLoginDate: today, modelscopeLastLoginDone: false },
-      deps(signin),
-      now,
-    );
-    expect(r.skipped).toBe("already-logged-in-today");
-    expect(signin).not.toHaveBeenCalled();
-  });
 
   it("a new local day does claim again", async () => {
     const signin = vi.fn(async () => ({ ok: true, claimed: true, points: 400 }));
@@ -204,7 +186,6 @@ describe("new connections opt into check-in by default", () => {
   });
 
   it("ignores ineligible connections and non-check-in providers", () => {
-    expect(buildDefaultOptInPatch({ id: "a", provider: "modelscope", authType: "oauth" }, {})).toBeNull();
     expect(buildDefaultOptInPatch({ id: "b", provider: "claude", authType: "oauth" }, {})).toBeNull();
     expect(buildDefaultOptInPatch({ id: "c", provider: "codebuddy-cn", authType: "oauth", isActive: false }, {})).toBeNull();
   });
@@ -229,11 +210,9 @@ describe("startup backfill for accounts that predate the default", () => {
       { id: "mm1", provider: "minimax-code", authType: "oauth" },        // no entry → on
       { id: "mm2", provider: "minimax-code", authType: "oauth" },        // explicit off → stays off
       { id: "cb1", provider: "codebuddy-cn", authType: "oauth" },       // no entry → on
-      { id: "ms1", provider: "modelscope", authType: "apikey" },        // family switched off → untouched
     ];
     const settings = {
       minimaxAutoSignin: { connections: { mm2: false } },
-      modelscopeAutoSignin: { enabled: false, connections: {} },
     };
     const updateSettings = vi.fn(async (p) => ({ ...settings, ...p }));
     const patch = await backfillDefaultOptIns({
@@ -243,7 +222,6 @@ describe("startup backfill for accounts that predate the default", () => {
     });
     expect(patch.minimaxAutoSignin.connections).toEqual({ mm2: false, mm1: true });
     expect(patch.codebuddyAutoSignin.connections).toEqual({ cb1: true });
-    expect(patch.modelscopeAutoSignin).toBeUndefined();
   });
 
   it("is idempotent — a second run patches nothing", async () => {

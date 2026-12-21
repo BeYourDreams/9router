@@ -7,7 +7,7 @@
 // Upstream is idempotent — once claimed the campaign reads "CLAIMED" — so a
 // double run cannot double-grant.
 //
-// Mirrors modelscopeAutoSignin.js:
+// Mirrors the other auto-signin schedulers:
 //   - An hourly tick; the real gate is the per-connection "already claimed
 //     today" date, so a claim fires at most once per local day.
 //   - Opt-in is per connection: settings.qoderAutoSignin.connections[id] === true

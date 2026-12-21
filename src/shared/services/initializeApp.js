@@ -142,11 +142,6 @@ async function runHeavyStartup() {
       .catch((e) => console.log("[QoderCheckin] scheduler start failed:", e.message));
   }
 
-  if (hasModelScopeAutoSigninEnabled(settings)) {
-    import("@/shared/services/modelscopeAutoSignin")
-      .then(({ startModelScopeAutoSignin }) => startModelScopeAutoSignin())
-      .catch((e) => console.log("[ModelScopeLogin] scheduler start failed:", e.message));
-  }
 
   // Proactive OAuth token refresh (e.g. grok-cli ~6h TTL). Module is idempotent
   // and also started from custom-server.js when that entry is used.
@@ -189,13 +184,6 @@ function hasQoderAutoSigninEnabled(settings) {
   return Object.values(cfg.connections || {}).some(Boolean);
 }
 
-// Cheap local check: keep the ModelScope daily auto-login scheduler unloaded
-// unless at least one ModelScope connection opted in. Respects a global off switch.
-function hasModelScopeAutoSigninEnabled(settings) {
-  const cfg = settings?.modelscopeAutoSignin;
-  if (!cfg || cfg.enabled === false) return false;
-  return Object.values(cfg.connections || {}).some(Boolean);
-}
 
 async function autoStartMitm(settings) {
   if (g.mitmStartInProgress) return;
