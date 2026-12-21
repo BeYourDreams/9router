@@ -112,23 +112,42 @@ export async function exportDb() {
     enabledModels: {},
   };
 
-  const disabled = {};
-  for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'disabledModels'`)) disabled[r.key] = parseJson(r.value, []);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'modelAliases'`)) out.modelAliases[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'customModels'`)) out.customModels.push(parseJson(r.value));
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'mitmAlias'`)) out.mitmAlias[r.key] = parseJson(r.value);
   for (const r of db.all(`SELECT key, value FROM kv WHERE scope = 'pricing'`)) out.pricing[r.key] = parseJson(r.value);
 
-  // Backups carry an allow-list only. Anything disabled locally is simply left
-  // out of that list; the disabled list itself is never exported.
+  // Backup allow-list = combo-referenced models only (manual enable/disable ignored).
+  // Includes all registry providers (even no-connection) so restore can't re-enable strays.
+  const nodeKeyByPrefix = new Map();
+  for (const n of out.providerNodes || []) {
+    if (n?.prefix && n?.id) { nodeKeyByPrefix.set(n.prefix, n.id); nodeKeyByPrefix.set(n.id, n.id); }
+  }
+  const enabledByKey = new Map();
+  const add = (raw) => {
+    if (typeof raw !== "string") return;
+    const idx = raw.indexOf("/");
+    if (idx <= 0 || idx === raw.length - 1) return;
+    const providerPart = raw.slice(0, idx);
+    const modelId = raw.slice(idx + 1);
+    for (const key of new Set([nodeKeyByPrefix.get(providerPart), modelStorageKey(resolveProviderId(providerPart)), modelStorageKey(providerPart)].filter(Boolean))) {
+      if (!enabledByKey.has(key)) enabledByKey.set(key, new Set());
+      enabledByKey.get(key).add(modelId);
+    }
+  };
+  for (const combo of out.combos || []) for (const m of combo.models || []) add(m);
   const keys = new Set([
     ...out.providerConnections.map(c => modelStorageKey(c.provider)),
     ...out.customModels.map(m => m.providerAlias),
-    ...Object.keys(disabled),
+    ...Object.keys(PROVIDER_ID_TO_ALIAS).map(modelStorageKey),
+    ...Object.keys(PROVIDER_ID_TO_ALIAS),
+    ...Object.values(PROVIDER_ID_TO_ALIAS),
+    ...enabledByKey.keys(),
   ]);
   for (const key of keys) {
-    const off = new Set(disabled[key] || []);
-    const on = knownModelIds(key, out.customModels).filter(id => !off.has(id));
+    if (!key) continue;
+    const onSet = enabledByKey.get(key) || new Set();
+    const on = knownModelIds(key, out.customModels).filter(id => onSet.has(id));
     if (on.length) out.enabledModels[key] = on;
   }
 
@@ -213,6 +232,9 @@ function upsertPayload(db, payload) {
       ...Object.keys(enabled),
       ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
       ...customModels.map(m => m.providerAlias),
+      ...Object.keys(PROVIDER_ID_TO_ALIAS).map(modelStorageKey),
+      ...Object.keys(PROVIDER_ID_TO_ALIAS),
+      ...Object.values(PROVIDER_ID_TO_ALIAS),
     ]);
     for (const key of keys) {
       const on = new Set(enabled[key] || []);
@@ -341,6 +363,9 @@ export async function importDb(payload) {
         ...enabledByKey.keys(),
         ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
         ...customModels.map(m => m.providerAlias),
+        ...Object.keys(PROVIDER_ID_TO_ALIAS).map(modelStorageKey),
+        ...Object.keys(PROVIDER_ID_TO_ALIAS),
+        ...Object.values(PROVIDER_ID_TO_ALIAS),
       ]);
       for (const key of keys) {
         const on = enabledByKey.get(key) || new Set();
