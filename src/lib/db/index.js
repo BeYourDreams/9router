@@ -305,6 +305,50 @@ export async function importDb(payload) {
         db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('disabledModels', ?, ?)`, [provider, stringifyJson(offModels)]);
       }
     }
+
+    // Config import/sync: enable only models referenced by combos, disable others.
+    // ponytail: resolves provider/model ids + provider-node prefixes; bare alias/nested-combo refs stay disabled.
+    if (Array.isArray(payload.combos)) {
+      const nodeKeyByPrefix = new Map();
+      for (const n of payload.providerNodes || []) {
+        if (n?.prefix && n?.id) {
+          nodeKeyByPrefix.set(n.prefix, n.id);
+          nodeKeyByPrefix.set(n.id, n.id);
+        }
+      }
+      const enabledByKey = new Map();
+      const add = (raw) => {
+        if (typeof raw !== "string") return;
+        const idx = raw.indexOf("/");
+        if (idx <= 0 || idx === raw.length - 1) return;
+        const providerPart = raw.slice(0, idx);
+        const modelId = raw.slice(idx + 1);
+        const keys = new Set([
+          nodeKeyByPrefix.get(providerPart),
+          modelStorageKey(resolveProviderId(providerPart)),
+          modelStorageKey(providerPart),
+        ].filter(Boolean));
+        for (const key of keys) {
+          if (!enabledByKey.has(key)) enabledByKey.set(key, new Set());
+          enabledByKey.get(key).add(modelId);
+        }
+      };
+      for (const combo of payload.combos) for (const m of combo?.models || []) add(m);
+
+      const customModels = [];
+      for (const r of db.all(`SELECT value FROM kv WHERE scope = 'customModels'`)) customModels.push(parseJson(r.value, {}));
+      const keys = new Set([
+        ...enabledByKey.keys(),
+        ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
+        ...customModels.map(m => m.providerAlias),
+      ]);
+      for (const key of keys) {
+        const on = enabledByKey.get(key) || new Set();
+        const off = knownModelIds(key, customModels).filter(id => !on.has(id));
+        if (off.length) db.run(`INSERT OR REPLACE INTO kv(scope, key, value) VALUES('disabledModels', ?, ?)`, [key, stringifyJson(off)]);
+        else db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, ["disabledModels", key]);
+      }
+    }
   });
 
   return await exportDb();
