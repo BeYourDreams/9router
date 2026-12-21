@@ -25,6 +25,7 @@ import { once } from "node:events";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { formatStamp } from "../scripts/releaseStamp.mjs";
 
 
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -234,11 +235,14 @@ if (opts.slim && !opts.prebaked) {
   rmSync(releaseDir, { recursive: true, force: true });
   cpSync(appDir, releaseDir, { recursive: true, dereference: true });
   writeFileSync(join(releasesDir, ".current"), tag + "\n");
+  writeFileSync(join(releasesDir, ".updated-at"), formatStamp() + "\n");
 }
 
 // 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
 mkdirSync(join(outDir, "scripts"), { recursive: true });
-copyFileSync(join(PROJECT_ROOT, "scripts", "update-and-start.mjs"), join(outDir, "scripts", "update-and-start.mjs"));
+for (const name of ["update-and-start.mjs", "releaseStamp.mjs"]) {
+  copyFileSync(join(PROJECT_ROOT, "scripts", name), join(outDir, "scripts", name));
+}
 for (const name of ["enable-autostart.cmd", "disable-autostart.cmd"]) {
   const f = join(PROJECT_ROOT, "packaging", name);
   if (existsSync(f)) copyFileSync(f, join(outDir, name));

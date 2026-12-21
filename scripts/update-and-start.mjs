@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
+import { setExeTitle, writeReleaseStamp } from './releaseStamp.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
@@ -290,6 +291,7 @@ function pruneOldReleases(releasesDir, keepTags, activeDir) {
 function finishUpdate(release, opts, releasesDir, previousTag) {
   const envFile = join(opts.projectRoot, '.env');
   if (existsSync(envFile)) cpSync(envFile, join(release.releaseDir, '.env'), { force: true });
+  writeReleaseStamp(releasesDir, release.tag);
   writeFileSync(join(releasesDir, '.current'), release.tag + '\n');
   const backup = previousTag && previousTag !== release.tag ? previousTag : null;
   pruneOldReleases(releasesDir, [release.tag, backup].filter(Boolean), process.env.NINEROUTER_ACTIVE_RELEASE_DIR);
@@ -361,6 +363,8 @@ async function start(initialRelease, opts) {
   // writes last reverts the other's config. `--port 20127` stays the explicit
   // opt-in for a test instance.
   const port = portNumber(opts.port) || portNumber(process.env.PORT) || PRODUCTION_PORT;
+  const startupTitle = setExeTitle(join(opts.projectRoot, '.releases'), initialRelease.tag);
+  if (startupTitle) console.log('[9router] title: ' + startupTitle);
   if (await portOccupied(port)) {
     console.log('[9router] port ' + port + ' is already serving; nothing started (existing instance untouched).');
     return;
@@ -407,6 +411,8 @@ async function start(initialRelease, opts) {
       if (next && next.tag !== release.tag) {
         console.log('[9router] hot reload -> ' + next.tag);
         release = next;
+        const hotTitle = setExeTitle(join(opts.projectRoot, '.releases'), release.tag);
+        if (hotTitle) console.log('[9router] title: ' + hotTitle);
         restartWanted = true;
         await killChild();
       }
@@ -583,6 +589,9 @@ async function selfCheck() {
     const accepted = await launch('y\n');
     await waitHealthy(accepted.port, 'new', accepted.child, accepted.output);
     if (marker() !== tag) throw new Error('accepted update did not switch the version marker');
+    const stamp = readFileSync(join(root, '.releases', '.updated-at'), 'utf8').trim();
+    if (!/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(stamp)) throw new Error('update stamp is not second-precision: ' + stamp);
+    if (!accepted.output().includes('9Router ' + tag)) throw new Error('console title was not set: ' + accepted.output());
     if (aliasLinked && lstatSync(join(root, '.releases', tag, '.next', 'node_modules', 'foo-alias')).isSymbolicLink()) {
       throw new Error('release alias symlink was not materialized');
     }
