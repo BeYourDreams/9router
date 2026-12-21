@@ -129,3 +129,6 @@ tools/.capture-profiles/
 
 # Local downloaded release artifacts
 /.releases/
+
+# pi agent session transcripts
+/.pi/
