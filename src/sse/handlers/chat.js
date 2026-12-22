@@ -140,8 +140,6 @@ export async function handleChat(request, clientRawRequest = null) {
   const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
   if (bypassResponse) return bypassResponse.response || bypassResponse;
 
-  const requiredCapabilities = detectRequiredCapabilities(body);
-
   // A request that fails is still a request. Without this the usage analytics
   // count only the served ones, so the dashboard shows far fewer requests than
   // the client actually made. Recorded once per user request - a combo that
@@ -186,8 +184,9 @@ export async function handleChat(request, clientRawRequest = null) {
   }
 
   return withFailureUsage(
-    return handleSingleModelChat(body, modelStr, context, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null),
-  );}
+    handleSingleModelChat(body, modelStr, context, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null),
+  );
+}
 
 // Top-level and nested combos share one request snapshot, but never share an active path.
 async function handleChatCombo(body, modelStr, comboModels, context) {

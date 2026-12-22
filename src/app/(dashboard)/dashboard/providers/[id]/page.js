@@ -35,14 +35,10 @@ const ONE_BY_ONE_DELAY_MS = 1000;
 
 const MCODE_LEASE_PROVIDERS = new Set(["minimax-code", "minimax-code-global"]);
 
-<<<<<<< HEAD
 // Providers whose registry list is only an offline fallback: the dashboard
 // renders the live per-connection catalog from GET /api/providers/[id]/models
 // when one resolves, and falls back to the static rows otherwise.
 const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "antigravity", "codebuddy-cn"]);
-
-=======
->>>>>>> upstream/master
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
   codex: "codexAutoPing",
@@ -771,13 +767,11 @@ export default function ProviderDetailPage() {
     }
     setImportingClineModels(true);
     try {
-<<<<<<< HEAD
+      // ?free=1 narrows Cline's import to its recommended free tier.
       const res = await fetch(
-        `/api/providers/${activeConnection.id}/models${freeOnly ? "?free=1" : ""}`
+        `/api/providers/${activeConnection.id}/models${freeOnly ? "?free=1" : ""}`,
+        { cache: "no-store" }
       );
-=======
-      const res = await fetch(`/api/providers/${activeConnection.id}/models`, { cache: "no-store" });
->>>>>>> upstream/master
       const data = await res.json();
       if (!res.ok) {
         alert(data.error || translate("Failed to fetch models"));
@@ -1967,8 +1961,7 @@ export default function ProviderDetailPage() {
                 }))
               : [];
             return (
-<<<<<<< HEAD
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {freeAll.length > 0 && (
                   <Button
                     size="sm"
@@ -1979,8 +1972,7 @@ export default function ProviderDetailPage() {
                   >
                     Enable Free Models ({freeAll.length})
                   </Button>
-=======
-              <div className="flex flex-wrap items-center gap-2">
+                )}
                 {catalogId && (
                   <>
                     {lastModelSync && (
@@ -1992,7 +1984,6 @@ export default function ProviderDetailPage() {
                       {refreshingModels ? translate("Syncing...") : translate("Refresh")}
                     </Button>
                   </>
->>>>>>> upstream/master
                 )}
                 {disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll}>

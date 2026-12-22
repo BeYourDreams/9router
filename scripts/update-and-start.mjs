@@ -494,10 +494,17 @@ async function start(initialRelease, opts) {
     while (!stopping) {
       restartWanted = false;
       const c = spawnServer();
+      // Next sets process.title = "next-server (v...)" in its own process; on Windows that is
+      // the shared console title, so re-assert ours once the child is up (and after every restart).
+      const reassertTitle = () => setExeTitle(join(opts.projectRoot, ".releases"), release.tag);
+      const titleTimer = setInterval(reassertTitle, 1000);
+      if (titleTimer.unref) titleTimer.unref();
+      c.once("spawn", () => setTimeout(() => { clearInterval(titleTimer); reassertTitle(); }, 3000).unref());
       const code = await new Promise((done, fail) => {
         c.once('error', fail);
         c.once('exit', (code, signal) => done(signal ? 1 : (code ?? 1)));
       });
+      clearInterval(titleTimer);
       if (stopping) return;
       if (restartWanted) continue;
       if (code === 0) return;
