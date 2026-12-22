@@ -1,0 +1,235 @@
+// Periodic maintenance for combos and provider catalogues (Settings -> Scheduled
+// Maintenance). Two independent halves, both off by default:
+//
+//   1. resetCombos: every N hours drop every combo's rotation / fallback / sticky
+//      state, so the next request starts at the combo's first model again. This is
+//      the configurable replacement for the old implicit UTC-midnight rollover
+//      (open-sse/services/combo.js keeps no day scoping of its own any more).
+//   2. watchProviders: every N hours re-read the selected providers' live
+//      catalogues, register any new model as a custom model (which enables it) and
+//      seat it at the top of every combo that already routes that provider.
+//
+// Settings live in one blob:
+//   maintenanceSchedule: {
+//     resetCombos:    { enabled, intervalHours, lastRunAt },
+//     watchProviders: { enabled, intervalHours, connections: { [id]: true }, lastRunAt, lastSeen: { [provider]: [ids] } },
+//   }
+//
+// lastRunAt makes the interval survive restarts, lastSeen keeps a model from being
+// re-announced after the upstream catalogue drops it for a while.
+
+import { getSettings, updateSettings, getCombos, updateCombo, getCustomModels, addCustomModel, enableModels, getProviderConnections } from "@/lib/localDb";
+import { resetComboRotation } from "open-sse/services/combo.js";
+import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { getProviderAlias } from "@/shared/constants/providers.js";
+
+export const MAINTENANCE_SETTINGS_KEY = "maintenanceSchedule";
+export const HOUR_MS = 60 * 60 * 1000;
+const TICK_MS = 5 * 60 * 1000;       // coarse tick; the interval gates the real work
+const DEFAULT_RESET_HOURS = 24;
+const DEFAULT_WATCH_HOURS = 6;
+
+const g = (globalThis.__9rMaintenance ??= { timer: null, running: false });
+
+const clampHours = (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(720, Math.max(1, Math.round(n)));
+};
+
+/** Normalized view of the stored schedule: defaults applied, both halves present. */
+export function readMaintenanceSchedule(settings = {}) {
+  const raw = settings?.[MAINTENANCE_SETTINGS_KEY] || {};
+  const reset = raw.resetCombos || {};
+  const watch = raw.watchProviders || {};
+  return {
+    resetCombos: {
+      enabled: reset.enabled === true,
+      intervalHours: clampHours(reset.intervalHours, DEFAULT_RESET_HOURS),
+      lastRunAt: typeof reset.lastRunAt === "string" ? reset.lastRunAt : "",
+    },
+    watchProviders: {
+      enabled: watch.enabled === true,
+      intervalHours: clampHours(watch.intervalHours, DEFAULT_WATCH_HOURS),
+      connections: Object.fromEntries(Object.entries(watch.connections || {}).filter(([, on]) => on === true)),
+      lastRunAt: typeof watch.lastRunAt === "string" ? watch.lastRunAt : "",
+      lastSeen: watch.lastSeen && typeof watch.lastSeen === "object" ? watch.lastSeen : {},
+    },
+  };
+}
+
+/** True when intervalHours elapsed since lastRunAt (unset/invalid stamp = always due). */
+export function isDue(lastRunAt, intervalHours, nowMs = Date.now()) {
+  if (!lastRunAt) return true;
+  const last = Date.parse(lastRunAt);
+  if (!Number.isFinite(last)) return true;
+  return nowMs - last >= clampHours(intervalHours, 1) * HOUR_MS;
+}
+
+/**
+ * Seat a newly discovered model at the top of every combo that already routes a
+ * sibling from the same provider: the combo keeps its provider mix but tries the
+ * fresh model first. Pure, so the scheduler and its test share one rule.
+ */
+export function pinNewModelToCombos(combos, providerPrefix, modelId) {
+  const seat = providerPrefix + "/" + modelId;
+  const changed = [];
+  for (const combo of combos || []) {
+    const models = Array.isArray(combo.models) ? combo.models : [];
+    const belongs = models.some((m) => typeof m === "string" && m.startsWith(providerPrefix + "/"));
+    if (!belongs || models.includes(seat)) continue;
+    changed.push({ ...combo, models: [seat, ...models] });
+  }
+  return changed;
+}
+
+/**
+ * New model ids of one catalogue against what has already been seen. Pure, so the
+ * "announce once" rule is testable without a network or a database.
+ */
+export function diffNewModelIds(previousIds, currentIds) {
+  const seen = new Set(Array.isArray(previousIds) ? previousIds : []);
+  return (Array.isArray(currentIds) ? currentIds : []).filter((id) => id && !seen.has(id));
+}
+
+/** Run the combo-reset half. Returns true when it ran. */
+export async function runResetCombos(settings, nowMs = Date.now()) {
+  const cfg = readMaintenanceSchedule(settings).resetCombos;
+  if (!cfg.enabled || !isDue(cfg.lastRunAt, cfg.intervalHours, nowMs)) return false;
+  resetComboRotation();
+  await updateSettings({
+    [MAINTENANCE_SETTINGS_KEY]: {
+      ...(settings?.[MAINTENANCE_SETTINGS_KEY] || {}),
+      resetCombos: { ...cfg, lastRunAt: new Date(nowMs).toISOString() },
+    },
+  });
+  console.log("[Maintenance] combo rotation reset");
+  return true;
+}
+
+/**
+ * Register ids never seen before for one provider and pin them into the combos.
+ * lastSeen is the persisted per-provider catalogue; returns what was added.
+ */
+export async function applyNewProviderModels({ providerId, liveIds, lastSeen = {}, combos = [] }) {
+  const alias = getProviderAlias(providerId);
+  // First sight of a provider only records the catalogue: treating the whole
+  // existing list as "new" would import and pin hundreds of models at once.
+  if (!Array.isArray(lastSeen[providerId])) return { added: [], pinned: [], baseline: true };
+  const fresh = diffNewModelIds(lastSeen[providerId], liveIds);
+  if (fresh.length === 0) return { added: [], pinned: [] };
+
+  const registered = new Set((await getCustomModels()).map((m) => m.providerAlias + "|" + m.id));
+  for (const id of fresh) {
+    if (!registered.has(alias + "|" + id)) await addCustomModel({ providerAlias: alias, id, type: "llm", name: id });
+  }
+  // A model enabled by hand must not stay hidden just because it is new.
+  await enableModels(alias, fresh);
+
+  // Work on a copy and write each combo once: writing from the original
+  // snapshot per model would keep only the last pin.
+  let working = combos;
+  const pinned = [];
+  for (const id of fresh) {
+    const changed = pinNewModelToCombos(working, alias, id);
+    for (const combo of changed) pinned.push(combo.name + " <- " + alias + "/" + id);
+    if (changed.length) working = working.map((c) => changed.find((x) => x.id === c.id) || c);
+  }
+  for (const combo of working) {
+    const before = combos.find((c) => c.id === combo.id);
+    if (before && before.models.length !== combo.models.length) await updateCombo(combo.id, { models: combo.models });
+  }
+  if (pinned.length) resetComboRotation();
+  return { added: fresh, pinned };
+}
+
+/** Static registry ids per provider, used when the live catalogue is unavailable. */
+export function staticModelIds(providerId) {
+  return getModelsByProviderId(providerId).map((m) => m.id);
+}
+
+// Call the models route's handler in-process: an HTTP round trip would have to
+// pass the dashboard guard, and every provider-specific resolver already lives
+// in that handler.
+async function fetchLiveIds(connection) {
+  const { GET } = await import("@/app/api/providers/[id]/models/route.js");
+  // The handler reads request.nextUrl.searchParams, so it needs a NextRequest.
+  const { NextRequest } = await import("next/server");
+  const request = new NextRequest("http://localhost/api/providers/" + connection.id + "/models");
+  const response = await GET(request, { params: Promise.resolve({ id: connection.id }) });
+  if (!response.ok) return null;
+  const data = await response.json();
+  return Array.isArray(data.models) ? data.models.map((m) => m.id).filter(Boolean) : null;
+}
+
+/** One pass of the watch half across every selected connection. */
+export async function runWatchProviders(settings, nowMs = Date.now()) {
+  const cfg = readMaintenanceSchedule(settings).watchProviders;
+  if (!cfg.enabled || !isDue(cfg.lastRunAt, cfg.intervalHours, nowMs)) return false;
+  const selected = new Set(Object.keys(cfg.connections));
+  if (selected.size === 0) return false;
+
+  const connections = (await getProviderConnections()).filter((c) => c.isActive !== false && selected.has(c.id));
+  const combos = await getCombos();
+  const lastSeen = { ...cfg.lastSeen };
+  const summary = [];
+  for (const connection of connections) {
+    let liveIds = null;
+    try { liveIds = await fetchLiveIds(connection); } catch { liveIds = null; }
+    if (!liveIds || liveIds.length === 0) continue;
+    try {
+      const result = await applyNewProviderModels({ providerId: connection.provider, liveIds, lastSeen, combos });
+      lastSeen[connection.provider] = liveIds;
+      if (result.baseline) summary.push(connection.provider + ": baseline recorded");
+      else if (result.added.length) summary.push(connection.provider + ": " + result.added.join(", "));
+    } catch (error) {
+      console.warn("[Maintenance] provider watch failed for " + connection.provider + ":", error?.message || error);
+    }
+  }
+
+  await updateSettings({
+    [MAINTENANCE_SETTINGS_KEY]: {
+      ...(settings?.[MAINTENANCE_SETTINGS_KEY] || {}),
+      watchProviders: { ...cfg, lastSeen, lastRunAt: new Date(nowMs).toISOString() },
+    },
+  });
+  if (summary.length) console.log("[Maintenance] new models: " + summary.join(" | "));
+  return true;
+}
+
+async function tick() {
+  if (g.running) return;
+  g.running = true;
+  try {
+    const settings = await getSettings();
+    await runResetCombos(settings);
+    // Re-read: the reset half just persisted its own lastRunAt.
+    await runWatchProviders(await getSettings());
+  } catch (error) {
+    console.warn("[Maintenance] tick failed:", error?.message || error);
+  } finally {
+    g.running = false;
+  }
+}
+
+export function startMaintenanceScheduler() {
+  if (g.timer) return;
+  console.log("[Maintenance] scheduler started");
+  g.timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
+  if (g.timer.unref) g.timer.unref();
+  tick().catch(() => {});
+}
+
+export function stopMaintenanceScheduler() {
+  if (!g.timer) return;
+  clearInterval(g.timer);
+  g.timer = null;
+}
+
+/** Start or stop the scheduler to match the saved settings. */
+export function configureMaintenanceScheduler(settings) {
+  const schedule = readMaintenanceSchedule(settings);
+  if (schedule.resetCombos.enabled || schedule.watchProviders.enabled) startMaintenanceScheduler();
+  else stopMaintenanceScheduler();
+}
+

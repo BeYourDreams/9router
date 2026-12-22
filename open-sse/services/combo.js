@@ -339,14 +339,14 @@ const comboRotationState = (globalThis.__9rComboRotation ??= new Map());
  * Enables sticky fallback: the next request starts at the model that last
  * answered, then walks forward through the list, wrapping around, until one
  * succeeds. Storing the name (not an index) keeps the pointer correct when the
- * combo's member list or order is edited. Scoped to the UTC calendar day: the
- * first request after 00:00 UTC starts again from the combo's own order.
- * @type {Map<string, { model: string, day: string }>}
+ * combo's member list or order is edited. The pointer persists until an explicit
+ * reset: the dashboard's Reset All button or the Settings maintenance schedule
+ * (src/lib/maintenanceScheduler.js), the configurable replacement for the old
+ * implicit UTC-midnight rollover.
+ * @type {Map<string, { model: string }>}
  */
 const comboFallbackIndex = (globalThis.__9rComboFallback ??= new Map());
 
-// UTC calendar day, so the daily reset lands on 00:00 UTC regardless of server TZ.
-const dayKey = () => new Date().toISOString().slice(0, 10);
 
 // Combo position persistence scopes in the shared `kv` table (no schema change).
 const KV_SCOPE_ROTATION = "comboRotation";
@@ -395,14 +395,13 @@ function loadFallbackState() {
   fallbackLoaded = true;
   let db;
   try { db = getAdapterSync(); } catch { return; }
-  const today = dayKey();
   try {
     const rows = db.all(`SELECT key, value FROM kv WHERE scope = ?`, [KV_SCOPE_FALLBACK]);
     for (const row of rows) {
       try {
         const parsed = JSON.parse(row.value);
-        if (parsed && parsed.model && typeof parsed.day === "string" && parsed.day === today) {
-          comboFallbackIndex.set(row.key, { model: parsed.model, day: parsed.day });
+        if (parsed && parsed.model) {
+          comboFallbackIndex.set(row.key, { model: parsed.model });
         } else {
           db.run(`DELETE FROM kv WHERE scope = ? AND key = ?`, [KV_SCOPE_FALLBACK, row.key]);
         }
@@ -433,19 +432,14 @@ function dbAllKvDelete(scope) {
 
 function rememberFallbackModel(comboName, modelStr) {
   if (!comboName) return;
-  comboFallbackIndex.set(comboName, { model: modelStr, day: dayKey() });
-  persistFallbackEntry(comboName, { model: modelStr, day: dayKey() });
+  comboFallbackIndex.set(comboName, { model: modelStr });
+  persistFallbackEntry(comboName, { model: modelStr });
 }
 
 function recallFallbackModel(comboName) {
   loadFallbackState();
   const entry = comboFallbackIndex.get(comboName);
   if (!entry) return null;
-  if (entry.day !== dayKey()) {
-    comboFallbackIndex.delete(comboName);
-    deleteFallbackEntry(comboName);
-    return null;
-  }
   return entry.model;
 }
 

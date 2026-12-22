@@ -88,6 +88,13 @@ const DEFAULT_SETTINGS = {
   gistSyncLastDownloadAt: "",
   gistSyncLastError: "",
   gistSyncPassword: "",
+  // Scheduled maintenance (Settings -> Scheduled Maintenance): periodic combo
+  // rotation reset and provider catalogue watch. One blob so both halves save
+  // atomically; the scheduler normalizes it (src/lib/maintenanceScheduler.js).
+  maintenanceSchedule: {
+    resetCombos: { enabled: false, intervalHours: 24, lastRunAt: "" },
+    watchProviders: { enabled: false, intervalHours: 6, connections: {}, lastRunAt: "", lastSeen: {} },
+  },
 };
 
 // Hard ceiling for the observability body cap: every stored row can carry 4

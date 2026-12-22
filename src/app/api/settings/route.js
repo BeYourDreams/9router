@@ -126,6 +126,13 @@ export async function PATCH(request) {
       applyOutboundProxyEnv(settings);
     }
 
+    // Start/stop the maintenance scheduler to match the new schedule.
+    if (Object.prototype.hasOwnProperty.call(body, "maintenanceSchedule")) {
+      import("@/lib/maintenanceScheduler.js")
+        .then(({ configureMaintenanceScheduler }) => configureMaintenanceScheduler(settings))
+        .catch((error) => console.warn("[Maintenance] settings update failed:", error.message));
+    }
+
     // Invalidate combo rotation state when strategy settings change
     if (
       Object.prototype.hasOwnProperty.call(body, "comboStrategy") ||
