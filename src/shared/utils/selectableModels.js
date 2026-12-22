@@ -42,6 +42,61 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 // provider supported by that route cannot be missing from just one picker.
 export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "claude", "commandcode"];
 
+// Providers whose picker list is what the user imported/enabled on the provider
+// page, not the upstream catalogue: Cline's /models serves ~380 entries and the
+// OpenCode free lane rotates, so a browse list here is hundreds of models the user
+// never switched on. Import/enable happens on the provider page; the picker offers
+// the enabled set plus the values already in use (added by ModelSelectModal).
+export const ENABLED_MODEL_PROVIDERS = new Set(["cline", "clinepass", "opencode", "opencode-free-v2"]);
+
+/**
+ * Final pass on a picker's provider groups. Cline/OpenCode-style providers list
+ * only what the user enabled; every provider re-lists values the picker manages so
+ * a routed id never falls into "Not in list" just because a catalogue rotated.
+ */
+export function applyEnabledModelRows(groups, {
+  customModels = [],
+  modelAliases = {},
+  addedModelValues = [],
+} = {}) {
+  for (const providerId of ENABLED_MODEL_PROVIDERS) {
+    const group = groups[providerId];
+    if (!group) continue;
+    const alias = group.alias;
+    const enabled = new Set([
+      ...customModels.filter((m) => m.providerAlias === alias).map((m) => `${alias}/${m.id}`),
+      ...Object.entries(modelAliases).filter(([, full]) => full.startsWith(`${alias}/`)).map(([, full]) => full),
+    ]);
+    group.models = group.models.filter((m) => enabled.has(m.value));
+  }
+
+  // Values this picker manages (combo seats, an adapter entry, a tool's current
+  // model) always get a row in their provider group: a value that routes must stay
+  // listable even when no catalogue carries it - live catalogues rotate and static
+  // seeds lag, which used to push served ids into "Not in list".
+  const groupByPrefix = new Map();
+  for (const [providerId, group] of Object.entries(groups)) {
+    groupByPrefix.set(providerId, group);
+    if (group.alias) groupByPrefix.set(group.alias, group);
+  }
+  for (const value of Array.isArray(addedModelValues) ? addedModelValues : []) {
+    const trimmed = typeof value === "string" ? value.trim() : "";
+    const slash = trimmed.indexOf("/");
+    if (slash <= 0 || slash === trimmed.length - 1) continue;
+    const rest = trimmed.slice(slash + 1);
+    if (rest === "*") continue;
+    const group = groupByPrefix.get(trimmed.slice(0, slash));
+    if (!group || group.models.some((m) => m.value === trimmed)) continue;
+    group.models.push({ id: rest, name: rest, value: trimmed });
+  }
+
+  // A forced group (above) with nothing enabled and nothing in use renders empty.
+  for (const [providerId, group] of Object.entries(groups)) {
+    if (group.models.length === 0) delete groups[providerId];
+  }
+  return groups;
+}
+
 /**
  * Capabilities carried by a live catalog row, when the provider reports any.
  *

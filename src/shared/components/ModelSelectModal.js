@@ -12,7 +12,7 @@ import { OAUTH_PROVIDERS, APIKEY_PROVIDERS, FREE_PROVIDERS, FREE_TIER_PROVIDERS,
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter";
 import { getDeactivatedProviderIds } from "@/shared/utils/connectionStatus";
 import { translate } from "@/i18n/runtime";
-import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, TYPED_KINDS, buildStandardProviderModels } from "@/shared/utils/selectableModels";
+import { NO_AUTH_PROVIDER_IDS, LIVE_CATALOG_PROVIDERS, ENABLED_MODEL_PROVIDERS, TYPED_KINDS, buildStandardProviderModels, applyEnabledModelRows } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { publicCatalogProviders, mergePublicCatalogModels } from "@/shared/utils/publicCatalogModels";
 
@@ -173,15 +173,11 @@ export default function ModelSelectModal({
     return map;
   }, [filteredActiveProviders]);
   const cursorConnectionIds = liveConnectionIdsByProvider.cursor;
-  const clineConnectionIds = liveConnectionIdsByProvider.cline;
-  const clinepassConnectionIds = liveConnectionIdsByProvider.clinepass;
   const zedConnectionIds = liveConnectionIdsByProvider.zed;
   const claudeConnectionIds = liveConnectionIdsByProvider.claude;
   const commandcodeConnectionIds = liveConnectionIdsByProvider.commandcode;
 
   const cursorModels = useLiveProviderModels(isOpen, cursorConnectionIds, "Cursor");
-  const clineModels = useLiveProviderModels(isOpen, clineConnectionIds, "Cline");
-  const clinepassModels = useLiveProviderModels(isOpen, clinepassConnectionIds, "Cline Pass");
   const zedModels = useLiveProviderModels(isOpen, zedConnectionIds, "Zed");
   const claudeModels = useLiveProviderModels(isOpen, claudeConnectionIds, "Claude");
   const commandcodeModels = useLiveProviderModels(isOpen, commandcodeConnectionIds, "CommandCode");
@@ -255,7 +251,7 @@ export default function ModelSelectModal({
 
   // Live public catalogues of the no-auth providers that publish one.
   const publicCatalogSources = useMemo(
-    () => publicCatalogProviders(allProviders, NO_AUTH_PROVIDER_IDS),
+    () => publicCatalogProviders(allProviders, NO_AUTH_PROVIDER_IDS.filter((id) => !ENABLED_MODEL_PROVIDERS.has(id))),
     [allProviders],
   );
   const publicCatalogs = usePublicCatalogModels(isOpen, publicCatalogSources);
@@ -269,8 +265,6 @@ export default function ModelSelectModal({
     // its connection ids above, not another ternary.
     const liveModelsByProvider = {
       cursor: cursorModels,
-      cline: clineModels,
-      clinepass: clinepassModels,
       zed: zedModels,
       claude: claudeModels,
       commandcode: commandcodeModels,
@@ -389,7 +383,7 @@ export default function ModelSelectModal({
           combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
         }
 
-        if (combined.length > 0) {
+        if (combined.length > 0 || ENABLED_MODEL_PROVIDERS.has(providerId)) {
           // Check for custom name from providerNodes (for compatible providers)
           const matchedNode = providerNodes.find(node => node.id === providerId);
           const displayName = matchedNode?.name || providerInfo.name;
@@ -468,7 +462,7 @@ export default function ModelSelectModal({
           }
         }
 
-        if (allModels.length > 0) {
+        if (allModels.length > 0 || ENABLED_MODEL_PROVIDERS.has(providerId)) {
           groups[providerId] = {
             name: providerInfo.name,
             alias: alias,
@@ -479,8 +473,11 @@ export default function ModelSelectModal({
       }
     });
 
-    return groups;
-  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, clineModels, clinepassModels, zedModels, claudeModels, commandcodeModels, publicCatalogs]);
+    // Import-style providers (Cline, ClinePass, OpenCode Free, OpenCode Free v2) list
+    // only what the user enabled; the catalogue rows built above are the flood.
+    // Values already in use get a row back below so they never read as "Not in list".
+    return applyEnabledModelRows(groups, { customModels, modelAliases, addedModelValues });
+  }, [filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, zedModels, claudeModels, commandcodeModels, publicCatalogs]);
 
   // Display list: drop models the user disabled per provider, or that a connection
   // whitelisted away.
