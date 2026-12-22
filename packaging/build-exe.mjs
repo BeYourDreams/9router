@@ -20,10 +20,11 @@
 // ZipFile handles the bun zip and the final zip. Ceiling: Windows + PowerShell only.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatStamp } from "../scripts/releaseStamp.mjs";
 
@@ -240,7 +241,7 @@ if (opts.slim && !opts.prebaked) {
 
 // 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
 mkdirSync(join(outDir, "scripts"), { recursive: true });
-for (const name of ["update-and-start.mjs", "releaseStamp.mjs"]) {
+for (const name of ["update-and-start.mjs", "releaseStamp.mjs", "launcher-swap.mjs"]) {
   copyFileSync(join(PROJECT_ROOT, "scripts", name), join(outDir, "scripts", name));
 }
 for (const name of ["enable-autostart.cmd", "disable-autostart.cmd"]) {
@@ -259,6 +260,14 @@ if (opts.slim) {
   await ensureBun(join(outDir, "runtime", "bun.exe"));
   await buildSea(join(outDir, "9router.exe"));
 }
+
+// 4. launcher self-update: tag marker inside the zip, tagged exe asset for GitHub releases.
+writeFileSync(join(outDir, ".launcher-version"), tag + "\n");
+const launcherAsset = join(PROJECT_ROOT, "product", "9router-launcher-" + tag + ".exe");
+mkdirSync(dirname(launcherAsset), { recursive: true });
+copyFileSync(join(outDir, "9router.exe"), launcherAsset);
+writeFileSync(launcherAsset + ".sha256", createHash("sha256").update(readFileSync(launcherAsset)).digest("hex") + "  " + basename(launcherAsset) + "\n");
+console.log("[exe] launcher asset " + launcherAsset);
 
 // 5. zip
 if (opts.zip) {

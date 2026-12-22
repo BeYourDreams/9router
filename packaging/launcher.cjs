@@ -61,7 +61,11 @@ const child = spawn(
     cwd: root,
     stdio: "inherit",
     // Without this the OpenCode free lane looks for `bun` on PATH.
-    env: existsSync(bunExe) ? { ...process.env, OPENCODE_BUN_BIN: process.env.OPENCODE_BUN_BIN || bunExe } : process.env,
+    env: {
+      ...process.env,
+      NINEROUTER_LAUNCHER_PID: String(process.pid),
+      ...(existsSync(bunExe) ? { OPENCODE_BUN_BIN: process.env.OPENCODE_BUN_BIN || bunExe } : {}),
+    },
   },
 );
 

@@ -106,14 +106,68 @@ function authHeaders(kind) {
   return headers;
 }
 
-async function latestTag(opts) {
-  if (opts.tag) return opts.tag;
+async function latestRelease(opts) {
+  if (opts.tag) return { tag: opts.tag, assets: [] };
   const response = await fetch(opts.apiUrl, { headers: authHeaders('api') });
   if (!response.ok) throw new Error('GitHub releases API returned ' + response.status);
   const data = await response.json();
   if (!data.tag_name) throw new Error('Latest GitHub release has no tag_name');
-  return data.tag_name;
+  return { tag: data.tag_name, assets: Array.isArray(data.assets) ? data.assets : [] };
 }
+
+let launcherSwapScheduled = false;
+
+// 9router.exe is locked while it runs, so the replacement is downloaded here and
+// a detached helper swaps it after the launcher exits, then starts the new exe.
+async function scheduleLauncherUpdate(release, opts) {
+  if (launcherSwapScheduled || process.platform !== 'win32') return;
+  // Only the exe launcher knows its own PID; a manual `node update-and-start.mjs` must
+  // never kill its shell or swap an exe it did not start.
+  const launcherPid = Number(process.env.NINEROUTER_LAUNCHER_PID) || 0;
+  if (!launcherPid) return;
+  const tag = release.tag || '';
+  if (!/^v\d+\.\d+\.\d+(\.\d+)?$/.test(tag)) return;
+  const exePath = join(opts.projectRoot, '9router.exe');
+  if (!existsSync(exePath)) return;
+  let current = '';
+  try { current = readFileSync(join(dirname(exePath), '.launcher-version'), 'utf8').trim(); } catch {}
+  if (current === tag || current.startsWith('dev-')) return;
+  const wanted = '9router-launcher-' + tag + '.exe';
+  const asset = (release.assets || []).find((item) => item.name === wanted);
+  if (!asset) return;
+  const stagingDir = join(dirname(exePath), '.launcher-updates');
+  mkdirSync(stagingDir, { recursive: true });
+  const staged = join(stagingDir, wanted);
+  const checksum = staged + '.sha256';
+  let last = null;
+  for (const base of releaseBases(opts)) {
+    try {
+      await download(base + '/' + encodeURIComponent(tag) + '/' + encodeURIComponent(wanted), staged, 'asset');
+      await download(base + '/' + encodeURIComponent(tag) + '/' + encodeURIComponent(wanted + '.sha256'), checksum, 'asset');
+      verifyChecksum(staged, checksum, wanted);
+      last = null;
+      break;
+    } catch (error) { last = error; }
+  }
+  if (last) {
+    console.warn('[9router] launcher update skipped: ' + last.message);
+    return;
+  }
+  const internal = new Set(['--background-update', '--skip-pull', '--update-only', '--check', '--self-check']);
+  const relaunchArgs = process.argv.slice(2).filter((a) => !internal.has(a));
+  if (!relaunchArgs.includes('--no-browser')) relaunchArgs.push('--no-browser');
+  const helperArgs = [
+    join(SCRIPT_DIR, 'launcher-swap.mjs'), '--wait-pid', String(launcherPid),
+    '--exe', exePath, '--staged', staged, '--version', tag, '--args', JSON.stringify(relaunchArgs),
+  ];
+  if (process.env.NINEROUTER_LAUNCHER_NO_RELAUNCH === '1') helperArgs.push('--no-relaunch');
+  const helper = spawn(process.execPath, helperArgs, { cwd: dirname(exePath), detached: true, stdio: 'ignore', windowsHide: true });
+  childUnref(helper);
+  launcherSwapScheduled = true;
+  console.log('[9router] launcher update staged: ' + tag + ' (applies after this session exits)');
+}
+
+function childUnref(child) { if (child && typeof child.unref === 'function') child.unref(); }
 
 async function download(url, destination, kind) {
   const response = await fetch(url, { headers: authHeaders(kind) });
@@ -304,9 +358,11 @@ async function update(opts) {
   mkdirSync(releasesDir, { recursive: true });
   const previous = currentRelease(releasesDir);
   let latest = null;
+  let latestInfo = null;
   if (!opts.skipPull) {
     try {
-      latest = await latestTag(opts);
+      latestInfo = await latestRelease(opts);
+      latest = latestInfo.tag;
     } catch (error) {
       if (!previous) throw error;
       console.warn('[9router] cannot check for updates (' + error.message + '); using ' + previous.tag);
@@ -322,6 +378,7 @@ async function update(opts) {
     const release = previous ?? await tryArtifact(opts, releasesDir, latest);
     if (previous && release.tag === previous.tag) {
       pruneOldReleases(releasesDir, [release.tag], process.env.NINEROUTER_ACTIVE_RELEASE_DIR);
+      if (latestInfo && latestInfo.tag === release.tag) await scheduleLauncherUpdate(latestInfo, opts);
       return release;
     }
     return finishUpdate(release, opts, releasesDir, previous?.tag);
@@ -345,12 +402,14 @@ async function update(opts) {
     console.log('[9router] update failed after 3 attempts; using ' + previous.tag);
     release = previous;
   }
-  return finishUpdate(release, opts, releasesDir, previous?.tag);
+  release = finishUpdate(release, opts, releasesDir, previous?.tag);
+  if (latestInfo && latestInfo.tag === release.tag) await scheduleLauncherUpdate(latestInfo, opts);
+  return release;
 }
 
 function autoUpdateIntervalMs() {
   // ponytail: minutes; default 10. 0 disables. Ceiling: no jitter (single local instance).
-  if (process.env.NINEROUTER_AUTO_UPDATE === '0') return 0;
+
   const raw = process.env.NINEROUTER_AUTO_UPDATE_INTERVAL_MIN;
   if (raw === '0') return 0;
   const min = Number.parseInt(raw || '', 10);
@@ -490,10 +549,16 @@ async function waitHealthy(port, version, child, output) {
 
 async function selfCheck() {
   const root = mkdtempSync(join(tmpdir(), '9router-launcher-'));
-  const oldTag = 'v0.0.0-selfcheck';
-  const tag = 'v0.0.1-selfcheck';
+  const oldTag = 'v0.0.0';
+  const tag = 'v0.0.1';
   const payload = join(root, 'payload');
   mkdirSync(payload);
+  // Fake launcher + tagged launcher asset: exercises the exe swap path without Node SEA.
+  const launcherAsset = '9router-launcher-' + tag + '.exe';
+  writeFileSync(join(root, '9router.exe'), 'old\n');
+  writeFileSync(join(root, '.launcher-version'), oldTag + '\n');
+  writeFileSync(join(root, launcherAsset), 'new\n');
+  writeFileSync(join(root, launcherAsset + '.sha256'), createHash('sha256').update(readFileSync(join(root, launcherAsset))).digest('hex') + '  ' + launcherAsset + '\n');
   // Exercise the alias symlink that Windows bsdtar breaks on extraction.
   let aliasLinked = false;
   try {
@@ -540,12 +605,12 @@ async function selfCheck() {
   const mock = createServer((req, res) => {
     if (req.url === '/latest') {
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ tag_name: tag }));
+      res.end(JSON.stringify({ tag_name: tag, assets: [{ name: launcherAsset }] }));
       return;
     }
     const name = decodeURIComponent((req.url || '').split('/').pop() || '');
     const file = join(root, name);
-    if (!name.startsWith('9router-standalone-') || !existsSync(file)) { res.statusCode = 404; res.end(); return; }
+    if ((!name.startsWith('9router-standalone-') && !name.startsWith('9router-launcher-')) || !existsSync(file)) { res.statusCode = 404; res.end(); return; }
     if (name.endsWith('.tar.gz') && (alwaysFail || assetFails-- > 0)) { res.statusCode = 503; res.end(); return; }
     res.end(readFileSync(file));
   });
@@ -563,6 +628,8 @@ async function selfCheck() {
         NINEROUTER_RELEASE_BASE: base + '/download',
         NINEROUTER_UPDATE_NO_TOKEN: '1',
         NINEROUTER_AUTO_UPDATE: '0',
+        NINEROUTER_LAUNCHER_PID: '999999',
+        NINEROUTER_LAUNCHER_NO_RELAUNCH: '1',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -595,6 +662,11 @@ async function selfCheck() {
     if (aliasLinked && lstatSync(join(root, '.releases', tag, '.next', 'node_modules', 'foo-alias')).isSymbolicLink()) {
       throw new Error('release alias symlink was not materialized');
     }
+    if (!accepted.output().includes('launcher update staged: ' + tag)) throw new Error('launcher update was not staged: ' + accepted.output());
+    for (let i = 0; i < 40 && readFileSync(join(root, '9router.exe'), 'utf8') !== 'new\n'; i++) await new Promise((done) => setTimeout(done, 100));
+    await new Promise((done) => setTimeout(done, 500)); // helper still owns cwd while it logs
+    if (readFileSync(join(root, '9router.exe'), 'utf8') !== 'new\n') throw new Error('launcher was not swapped');
+    if (readFileSync(join(root, '.launcher-version'), 'utf8').trim() !== tag) throw new Error('launcher version marker missing');
     if (!accepted.output().includes('update attempt 3/3')) throw new Error('retry limit was not reached');
     await stopChild(accepted.child);
     console.log('[9router] self-check: 3 attempts then new release');
@@ -616,7 +688,7 @@ async function selfCheck() {
     console.log('[9router] self-check ok');
   } finally {
     await new Promise((done) => mock.close(done));
-    rmSync(root, { recursive: true, force: true });
+    try { rmSync(root, { recursive: true, force: true }); } catch (error) { console.warn('[9router] self-check cleanup: ' + error.message); }
   }
 }
 

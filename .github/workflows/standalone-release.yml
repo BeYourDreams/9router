@@ -145,4 +145,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.release.outputs.tag }}
-        run: gh release upload "$env:TAG" "product/9router-win-x64.zip" --clobber
+        run: gh release upload "$env:TAG" "product/9router-win-x64.zip" "product/9router-launcher-$env:TAG.exe" "product/9router-launcher-$env:TAG.exe.sha256" --clobber
