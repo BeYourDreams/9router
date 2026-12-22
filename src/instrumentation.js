@@ -26,6 +26,11 @@ export async function register() {
     // latency tests (persisted for latency-ordered egress failover).
     const { startClashSchedulers } = await import("@/lib/clashScheduler.js");
     startClashSchedulers();
+    // Combo rotation reset / provider catalogue watch: interval-gated, persisted
+    // in settings.maintenanceSchedule (idle while both halves are off).
+    const { configureMaintenanceScheduler } = await import("@/lib/maintenanceScheduler.js");
+    const { getSettings } = await import("@/lib/localDb.js");
+    configureMaintenanceScheduler(await getSettings());
     try { await import("open-sse/services/opencodeFreeBridge.js"); } catch (e) { console.warn("[opencode-free-v2] sidecar boot failed:", e?.message || e); }
   }
 }

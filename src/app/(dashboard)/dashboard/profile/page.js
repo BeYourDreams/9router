@@ -731,6 +731,64 @@ const updateOutboundProxy = async (e) => {
     }
   };
 
+
+  // Scheduled maintenance: one settings blob (maintenanceSchedule) shared with
+  // src/lib/maintenanceScheduler.js. Each control PATCHes the whole blob so the
+  // server never sees a half-written schedule.
+  const maintenance = settings.maintenanceSchedule || {};
+  const resetCfg = { enabled: false, intervalHours: 24, lastRunAt: "", ...(maintenance.resetCombos || {}) };
+  const watchCfg = { enabled: false, intervalHours: 6, connections: {}, lastRunAt: "", ...(maintenance.watchProviders || {}) };
+  const [maintenanceProviders, setMaintenanceProviders] = useState([]);
+  const [maintenanceBusy, setMaintenanceBusy] = useState("");
+
+  useEffect(() => {
+    fetch("/api/providers")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setMaintenanceProviders((data?.connections || []).filter((c) => c && c.isActive !== false)))
+      .catch(() => {});
+  }, []);
+
+  const saveMaintenance = async (patch) => {
+    const next = {
+      resetCombos: { ...resetCfg, ...(patch.resetCombos || {}) },
+      watchProviders: { ...watchCfg, ...(patch.watchProviders || {}) },
+    };
+    setSettings((prev) => ({ ...prev, maintenanceSchedule: next }));
+    try {
+      await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ maintenanceSchedule: next }),
+      });
+    } catch (err) {
+      console.error("Failed to save maintenance schedule:", err);
+    }
+  };
+
+  const runMaintenanceNow = async (run) => {
+    setMaintenanceBusy(run);
+    try {
+      const res = await fetch("/api/maintenance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.schedule) setSettings((prev) => ({ ...prev, maintenanceSchedule: data.schedule }));
+    } catch (err) {
+      console.error("Failed to run maintenance:", err);
+    } finally {
+      setMaintenanceBusy("");
+    }
+  };
+
+  const toggleMaintenanceProvider = (id) => {
+    const connections = { ...(watchCfg.connections || {}) };
+    if (connections[id]) delete connections[id];
+    else connections[id] = true;
+    saveMaintenance({ watchProviders: { connections } });
+  };
+
   const reloadSettings = async () => {
     try {
       const res = await fetch("/api/settings");
@@ -1064,6 +1122,128 @@ const observabilityEnabled = settings.enableObservability === true;
             </div>
           </div>
         </Card>
+{/* Scheduled maintenance: periodic combo reset + provider catalogue watch */}
+        <Card>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="p-2 rounded-lg bg-teal-500/10 text-teal-500 shrink-0">
+              <span className="material-symbols-outlined text-[20px]">schedule</span>
+            </div>
+            <div>
+              <h3 className="text-base sm:text-lg font-semibold">Scheduled Maintenance</h3>
+              <p className="text-xs sm:text-sm text-text-muted">Periodic combo reset and new-model detection</p>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-4">
+            {/* Combo reset */}
+            <div className="flex items-start sm:items-center justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Reset combos every N hours</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Drops every combo's rotation and fallback position so the next request starts at its first model.
+                  {resetCfg.lastRunAt ? " Last run: " + new Date(resetCfg.lastRunAt).toLocaleString() + "." : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Input
+                  type="number"
+                  min="1"
+                  max="720"
+                  value={resetCfg.intervalHours}
+                  onChange={(e) => saveMaintenance({ resetCombos: { intervalHours: e.target.value } })}
+                  disabled={loading || !resetCfg.enabled}
+                  className="w-20 text-center"
+                />
+                <Toggle
+                  checked={resetCfg.enabled === true}
+                  onChange={() => saveMaintenance({ resetCombos: { enabled: !resetCfg.enabled } })}
+                  disabled={loading}
+                />
+              </div>
+            </div>
+
+            {/* Provider watch */}
+            <div className="flex items-start sm:items-center justify-between gap-4 pt-4 border-t border-border/50">
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm sm:text-base">Detect new models every N hours</p>
+                <p className="text-xs sm:text-sm text-text-muted">
+                  Enables newly published models and seats them at the top of the combos that already use that provider.
+                  {watchCfg.lastRunAt ? " Last run: " + new Date(watchCfg.lastRunAt).toLocaleString() + "." : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Input
+                  type="number"
+                  min="1"
+                  max="720"
+                  value={watchCfg.intervalHours}
+                  onChange={(e) => saveMaintenance({ watchProviders: { intervalHours: e.target.value } })}
+                  disabled={loading || !watchCfg.enabled}
+                  className="w-20 text-center"
+                />
+                <Toggle
+                  checked={watchCfg.enabled === true}
+                  onChange={() => saveMaintenance({ watchProviders: { enabled: !watchCfg.enabled } })}
+                  disabled={loading}
+                />
+              </div>
+            </div>
+
+            {watchCfg.enabled === true && (
+              <div className="pt-2 border-t border-border/50">
+                <p className="text-xs sm:text-sm font-medium mb-2">Providers to watch</p>
+                {maintenanceProviders.length === 0 ? (
+                  <p className="text-xs text-text-muted italic">No active provider connections.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {maintenanceProviders.map((conn) => {
+                      const on = watchCfg.connections?.[conn.id] === true;
+                      return (
+                        <button
+                          key={conn.id}
+                          type="button"
+                          onClick={() => toggleMaintenanceProvider(conn.id)}
+                          className={
+                            "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors " +
+                            (on
+                              ? "border-primary/50 bg-primary/10 text-primary"
+                              : "border-black/10 text-text-muted hover:border-primary/40 hover:text-primary dark:border-white/10")
+                          }
+                        >
+                          <span className="material-symbols-outlined text-[13px]">{on ? "check" : "add"}</span>
+                          {conn.name || conn.provider}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-4 border-t border-border/50">
+              <Button
+                variant="secondary"
+                icon="restart_alt"
+                onClick={() => runMaintenanceNow("reset")}
+                loading={maintenanceBusy === "reset"}
+                className="w-full sm:w-auto"
+              >
+                Reset combos now
+              </Button>
+              <Button
+                variant="secondary"
+                icon="travel_explore"
+                onClick={() => runMaintenanceNow("watch")}
+                loading={maintenanceBusy === "watch"}
+                disabled={Object.keys(watchCfg.connections || {}).length === 0}
+                className="w-full sm:w-auto"
+              >
+                Check providers now
+              </Button>
+            </div>
+          </div>
+        </Card>
+
 {/* Language */}
         <Card>
           <div className="flex items-center gap-3 mb-4">

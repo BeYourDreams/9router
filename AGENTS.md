@@ -59,6 +59,27 @@
    `node scripts/start-server.mjs --sandbox --port 20127` when the change touches the
    server itself). Do not skip it because dev worked — dev compiles nothing.
 
+## 长任务与卡死（必读）
+
+> ⛔ **规则：任何前台命令都不得超过工具超时（默认 120s）；长任务一律后台运行。**
+> 多次"卡死"都不是代码问题：构建、服务、脚本是**前台常驻进程**，工具调用会一直等它退出，
+> 超时后整条命令被取消（进程也被杀掉），看起来像卡死。先看日志和端口，再判断是不是真卡了。
+
+1. **构建**：`npm run build -- --sandbox` 约 10 分钟（冷缓存）。用大超时跑，
+   或后台运行并轮询日志；不要用默认 120s 超时然后以为它卡了：
+
+       npm run build -- --sandbox > ./build.log 2>&1 &     # 后台
+       tail -f ./build.log                                  # 轮询
+
+2. **服务**：必须真正脱离终端，否则工具调用会永久阻塞：
+
+       nohup node scripts/start-server.mjs --sandbox --port 20127 > ./sandbox-20127.log 2>&1 < /dev/null & disown
+
+   确认日志出现 `Ready` 再探测；验证完停掉 20127（`taskkill //PID <pid> //F`）。
+3. **不要靠超时猜**：先查状态（`netstat -ano | grep 20127`、日志尾部、`git status`），再决定是否重启。
+4. 一次只跑一个重活：构建与启动服务不要并发，二者都吃内存和磁盘。
+
+
 ### ⚠️ Why the sandbox directory exists
 
 Building into `.next` while a server runs from it either crashes that instance mid-task

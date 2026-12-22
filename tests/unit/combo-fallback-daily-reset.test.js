@@ -1,7 +1,8 @@
 // Fallback strategy remembers the member that last answered so the next
-// request keeps prompt cache warm. That pointer is now day-scoped: after 00:00
-// UTC (not local midnight) the combo starts again from its own configured
-// order, so a stuck member cannot own the combo forever.
+// request keeps prompt cache warm. That pointer used to be day-scoped (after
+// 00:00 UTC the combo started from its own order again); the rollover is now
+// the configurable Settings maintenance schedule, so the pointer persists
+// across midnight until an explicit resetComboRotation().
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleComboChat, resetComboModelCooldowns, resetComboRotation } from "../../open-sse/services/combo.js";
@@ -29,7 +30,7 @@ function run(handleSingleModel) {
   });
 }
 
-describe("combo fallback — order resets daily", () => {
+describe("combo fallback — pointer persists until reset", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     resetComboRotation();
@@ -40,7 +41,7 @@ describe("combo fallback — order resets daily", () => {
     resetComboRotation();
   });
 
-  it("remembers within a UTC day, then starts from the top after 00:00 UTC", async () => {
+  it("keeps the remembered member past 00:00 UTC, and only an explicit reset reorders", async () => {
     vi.setSystemTime(new Date("2026-05-01T10:00:00Z"));
 
     // Day 1: first member rejects the request, second answers -> pointer = model-b.
@@ -60,11 +61,18 @@ describe("combo fallback — order resets daily", () => {
     expect((await run(late)).status).toBe(200);
     expect(late.mock.calls.map(([, m]) => m)).toEqual([MODELS[1]]);
 
-    // Past 00:00 UTC: pointer dropped, order is the combo's own again.
+    // Past 00:00 UTC: no implicit rollover any more — the pointer still wins.
     vi.setSystemTime(new Date("2026-05-02T00:05:00Z"));
-    const nextDay = vi.fn(async (_b, m) => (m === MODELS[0] ? requestScoped400() : ok()));
+    const nextDay = vi.fn(async () => ok());
     expect((await run(nextDay)).status).toBe(200);
-    expect(nextDay.mock.calls.map(([, m]) => m)).toEqual(MODELS);
+    expect(nextDay.mock.calls.map(([, m]) => m)).toEqual([MODELS[1]]);
+
+    // Only the explicit reset (Reset All button or the Settings maintenance
+    // schedule) puts the combo back on its own order.
+    resetComboRotation();
+    const afterReset = vi.fn(async (_b, m) => (m === MODELS[0] ? requestScoped400() : ok()));
+    expect((await run(afterReset)).status).toBe(200);
+    expect(afterReset.mock.calls.map(([, m]) => m)).toEqual(MODELS);
   });
 });
 
