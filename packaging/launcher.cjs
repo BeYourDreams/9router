@@ -48,6 +48,17 @@ if (!existsSync(nodeExe)) stop("runtime/node.exe is missing beside 9router.exe â
 if (!existsSync(launcherScript)) stop("scripts/update-and-start.mjs is missing beside 9router.exe â€” re-extract the zip");
 
 const portFlag = args.includes("--port") ? args[args.indexOf("--port") + 1] : "";
+// update-and-start.mjs runs in a child process: its process.title never reaches this console,
+// so the title set here is the one the user sees. Tag = the bundled release folder name.
+try {
+  const releasesDir = join(root, ".releases");
+  const tag = require("node:fs").readFileSync(join(releasesDir, ".current"), "utf8").trim();
+  if (tag) {
+    let stamp = "";
+    try { stamp = require("node:fs").readFileSync(join(releasesDir, ".updated-at"), "utf8").trim(); } catch {}
+    process.title = "9Router " + tag + (stamp ? " | updated " + stamp : "");
+  }
+} catch {}
 const port = Number(portFlag) || Number((args.find((a) => a.startsWith("--port=")) || "").slice(7)) || Number(process.env.PORT) || 20128;
 // --skip-pull is update-and-start's offline mode: serve the bundled release, no network.
 const noUpdate = args.includes("--no-update") || process.env.NINEROUTER_NO_AUTO_UPDATE === "1";
