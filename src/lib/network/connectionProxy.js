@@ -57,6 +57,9 @@ function normalizeLegacyProxy(providerSpecificData = {}) {
 
 export function proxyConfigFromPool(proxyPool) {
   if (!proxyPool || proxyPool.isActive !== true) return null;
+  // Clash pools egress through the core tunnel resolved in
+  // resolveConnectionProxyConfig; their proxyUrl is a subscription, not a proxy.
+  if (proxyPool.type === "clash") return null;
 
   const proxyUrl = normalizeString(proxyPool.proxyUrl);
   if (!proxyUrl) return null;
@@ -127,7 +130,29 @@ export async function resolveConnectionProxyConfig(
       poolStrictProxy = proxyPool?.strictProxy === true;
 
       if (isValidPool) {
-        return proxyConfigFromPool(proxyPool);
+        // Clash subscription pools egress through the managed mihomo core
+        // tunnel; the node advance closure walks the latency-sorted,
+        // alive-only node list on network failure. A subscription URL is not
+        // itself a proxy, so a stopped core means no egress (never a direct
+        // dial to the subscription host).
+        if (proxyPool.type === "clash") {
+          const { getClashEgressConfig } = await import("@/lib/network/clashCore");
+          const egress = getClashEgressConfig(proxyPool);
+          if (egress.tunnelUrl) {
+            return {
+              source: "pool",
+              proxyPoolId: proxyPool.id,
+              proxyPool,
+              connectionProxyEnabled: true,
+              connectionProxyUrl: egress.tunnelUrl,
+              connectionNoProxy: normalizeString(proxyPool.noProxy),
+              strictProxy: proxyPool.strictProxy === true,
+              clashNodeAdvance: egress.advance,
+            };
+          }
+        } else {
+          return proxyConfigFromPool(proxyPool);
+        }
       }
     }
 

@@ -550,11 +550,28 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     try {
       return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket);
     } catch (proxyError) {
+      // Clash subscription pool: walk the latency-sorted alive node list,
+      // switching the mihomo selector and replaying the request until one
+      // node answers. Bodies that cannot be replayed stop at the first error.
+      let lastError = proxyError;
+      if (typeof proxyOptions?.clashNodeAdvance === "function" && isBodyReplaySafe(options.body)) {
+        while (!options.signal?.aborted) {
+          let advanced = false;
+          try { advanced = await proxyOptions.clashNodeAdvance(); } catch { advanced = false; }
+          if (!advanced) break;
+          try {
+            return await fetchWithTlsFallback(url, options, proxyUrl, true);
+          } catch (err) {
+            lastError = err;
+            if (!isBodyReplaySafe(options.body) || options.signal?.aborted) break;
+          }
+        }
+      }
       // If strictProxy is enabled, fail hard instead of falling back to direct
       if (proxyOptions?.strictProxy === true) {
-        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
+        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${lastError.message}`);
       }
-      console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
+      console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${lastError.message}`);
       return fetchWithTlsFallback(url, options, null, forceFreshSocket);
     }
   }

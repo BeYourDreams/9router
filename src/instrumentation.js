@@ -21,6 +21,11 @@ export async function register() {
     // idempotent via the module-level timer guard.
     const { startGistSyncScheduler } = await import("@/lib/gistSync.js");
     startGistSyncScheduler();
+
+    // Clash subscription pools: hourly subscription refresh + 30-min node
+    // latency tests (persisted for latency-ordered egress failover).
+    const { startClashSchedulers } = await import("@/lib/clashScheduler.js");
+    startClashSchedulers();
     try { await import("open-sse/services/opencodeFreeBridge.js"); } catch (e) { console.warn("[opencode-free-v2] sidecar boot failed:", e?.message || e); }
   }
 }

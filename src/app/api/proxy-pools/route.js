@@ -7,7 +7,7 @@ function toBoolean(value) {
   return undefined;
 }
 
-const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify"];
+const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify", "clash"];
 
 function normalizeProxyPoolInput(body = {}) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -85,6 +85,18 @@ export async function POST(request) {
     }
 
     const proxyPool = await createProxyPool(normalized);
+
+    // Clash subscriptions need the managed core running: start it and run the
+    // first sync/test cycle in the background (never block the create call).
+    if (proxyPool.type === "clash") {
+      import("@/lib/clashScheduler")
+        .then(({ refreshClashSubscriptions, testClashNodes }) => {
+          refreshClashSubscriptions().catch(() => {});
+          testClashNodes().catch(() => {});
+        })
+        .catch(() => {});
+    }
+
     return NextResponse.json({ proxyPool }, { status: 201 });
   } catch (error) {
     console.log("Error creating proxy pool:", error);
