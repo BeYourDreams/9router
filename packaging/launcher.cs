@@ -51,6 +51,7 @@ class App {
     psi.Arguments = string.Join(" ", list.ToArray());
     psi.WorkingDirectory = Root;
     psi.UseShellExecute = false;
+    psi.EnvironmentVariables["NINEROUTER_LAUNCHER_PID"] = Process.GetCurrentProcess().Id.ToString();
     if (File.Exists(BunExe)) psi.EnvironmentVariables["OPENCODE_BUN_BIN"] = EnvOr("OPENCODE_BUN_BIN", BunExe);
     var child = Process.Start(psi);
     if (child == null) Die("failed to start node");
