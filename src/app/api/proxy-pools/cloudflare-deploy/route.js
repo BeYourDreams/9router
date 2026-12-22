@@ -4,6 +4,23 @@ import { buildCloudflareWorkerUploadRequest } from "@/lib/cloudflare-worker-uplo
 
 // Relay worker source code deployed to Cloudflare
 const RELAY_WORKER_CODE = `
+const DROP_HEADERS = new Set([
+  "host",
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "content-length",
+  "x-relay-target",
+  "x-relay-path",
+  "x-real-ip",
+]);
+
 export default {
   async fetch(request, env, ctx) {
     const target = request.headers.get("x-relay-target");
@@ -16,18 +33,19 @@ export default {
       });
     }
 
+    // x-relay-path may be absolute (a full URL) or a path on the target.
     const base = target.endsWith("/") ? target.slice(0, -1) : target;
     const targetUrl = relayPath.startsWith("http") ? relayPath : base + relayPath;
+    const headers = new Headers();
+    for (const [key, value] of request.headers) {
+      const name = key.toLowerCase();
+      if (DROP_HEADERS.has(name) || name.startsWith("cf-") || name.startsWith("x-forwarded-")) continue;
+      headers.set(key, value);
+    }
 
-    const headers = new Headers(request.headers);
-    headers.delete("x-relay-target");
-    headers.delete("x-relay-path");
-    headers.delete("host");
-
-    const init = {
+    const newRequestInit = {
       method: request.method,
       headers,
-      redirect: "follow",
     };
 
     if (request.method !== "GET" && request.method !== "HEAD") {

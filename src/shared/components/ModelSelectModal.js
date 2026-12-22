@@ -117,16 +117,19 @@ export default function ModelSelectModal({
 }) {
   // Live-fetched connections on modal open, fallback to activeProviders prop
   const [fetchedConnections, setFetchedConnections] = useState(null);
+  const [liveModelsByProvider, setLiveModelsByProvider] = useState({});
 
   const fetchConnections = async () => {
     try {
-      const res = await fetch("/api/providers");
+      const res = await fetch("/api/providers?include=models", { cache: "no-store" });
       if (!res.ok) throw new Error(`Failed to fetch providers: ${res.status}`);
       const data = await res.json();
       setFetchedConnections(data.connections || []);
+      setLiveModelsByProvider(data.liveModels || {});
     } catch (error) {
       console.error("Error fetching providers in ModelSelectModal:", error);
       setFetchedConnections([]);
+      setLiveModelsByProvider({});
     }
   };
 
@@ -181,6 +184,7 @@ export default function ModelSelectModal({
   const zedModels = useLiveProviderModels(isOpen, zedConnectionIds, "Zed");
   const claudeModels = useLiveProviderModels(isOpen, claudeConnectionIds, "Claude");
   const commandcodeModels = useLiveProviderModels(isOpen, commandcodeConnectionIds, "CommandCode");
+
 
 
   const fetchCombos = async () => {
@@ -270,6 +274,7 @@ export default function ModelSelectModal({
       commandcode: commandcodeModels,
     };
 
+
     // Kinds where the provider IS the model (no per-model selection needed)
     const PROVIDER_AS_MODEL_KINDS = new Set(["webSearch", "webFetch"]);
     // For these kinds, providers without hardcoded models can still be picked (provider-as-model fallback)
@@ -330,6 +335,8 @@ export default function ModelSelectModal({
         return;
       }
 
+      const live = LIVE_CATALOG_PROVIDERS.includes(providerId) && liveModelsByProvider[providerId];
+      const catalog = live?.length ? live : getModelsByProviderId(providerId);
       if (providerInfo.passthroughModels) {
         const aliasModels = Object.entries(modelAliases)
           .filter(([, fullModel]) => fullModel.startsWith(`${alias}/`))
@@ -354,7 +361,7 @@ export default function ModelSelectModal({
           const registeredTyped = customRegisteredModels.filter((m) => getModelKind(m) === kindFilter);
           combined = [
             ...registeredTyped,
-            ...getModelsByProviderId(providerId)
+            ...catalog
             .filter((m) => getModelKind(m) === kindFilter)
             .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
             .filter((m) => !registeredTyped.some((registered) => registered.value === m.value)),
@@ -374,12 +381,13 @@ export default function ModelSelectModal({
           const seen = new Set([...aliasModels, ...registeredLlms].map((m) => m.value));
           const hardcoded = mergePublicCatalogModels({
             alias,
-            rows: (liveProviderModels.length > 0 ? liveProviderModels : getModelsByProviderId(providerId))
+            rows: (liveProviderModels.length > 0 ? liveProviderModels : catalog)
               .filter((m) => !getModelKind(m) || getModelKind(m) === "llm")
               .map((m) => ({ id: m.id, name: m.name, value: `${alias}/${m.id}`, kind: getModelKind(m) }))
               .filter((m) => !seen.has(m.value)),
             catalog: (publicCatalogs[providerId] || []).filter((m) => !seen.has(`${alias}/${m.id}`)),
           });
+
           combined = [...registeredLlms, ...aliasModels.filter((m) => !registeredLlms.some((registered) => registered.value === m.value)), ...hardcoded];
         }
 
@@ -445,12 +453,8 @@ export default function ModelSelectModal({
           hasModels: mergedModels.length > 0,
         };
       } else {
-        const liveModels = liveModelsByProvider[providerId] || [];
-        const hardcodedModels = liveModels.length > 0
-          ? liveModels
-          : getModelsByProviderId(providerId);
         let allModels = buildStandardProviderModels({
-          alias, hardcodedModels, customModels: customModels, modelAliases: modelAliases, kindFilter,
+          alias, hardcodedModels: catalog, customModels: customModels, modelAliases: modelAliases, kindFilter,
         });
 
         // Provider-as-model fallback: providers that support the kind but have no hardcoded models
@@ -522,7 +526,7 @@ export default function ModelSelectModal({
     });
 
     return groups;
-  }, [catalogGroups, filteredActiveProviders, disabledModels]);
+  }, [catalogGroups, filteredActiveProviders, modelAliases, allProviders, providerNodes, customModels, disabledModels, kindFilter, effectiveConnections, deactivatedProviderIds, cursorModels, zedModels, claudeModels, commandcodeModels, publicCatalogs, addedModelValues]);
 
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);
