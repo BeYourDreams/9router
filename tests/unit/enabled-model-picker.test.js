@@ -18,22 +18,26 @@ describe("combo picker lists only enabled models", () => {
     expect(groups.cline.models.map((m) => m.value)).toEqual(["cl/anthropic/claude-opus-4.7"]);
   });
 
-  it("keeps in-use OpenCode Free v2 seats when nothing was imported", () => {
+  it("keeps the registry seed and in-use OpenCode Free v2 seats, drops the rest of the live catalog", () => {
     const groups = {
       "opencode-free-v2": {
         alias: "ocfv2",
-        models: [ocfv2("crouton-alpha-free"), ocfv2("beam-free")],
+        models: [ocfv2("crouton-alpha-free"), ocfv2("beam-free"), ocfv2("hy4-flash-free")],
       },
     };
     applyEnabledModelRows(groups, {
-      addedModelValues: ["ocfv2/iceman-free", "ocfv2/deepseek-v4.1-flash-free"],
+      addedModelValues: ["ocfv2/iceman-free", "ocfv2/some-live-only-free"],
     });
-    expect(groups["opencode-free-v2"].models.map((m) => m.value)).toEqual([
-      "ocfv2/iceman-free",
-      "ocfv2/deepseek-v4.1-flash-free",
-    ]);
+    const values = groups["opencode-free-v2"].models.map((m) => m.value);
+    // The provider page lists these as available, so the picker must too.
+    expect(values).toContain("ocfv2/crouton-alpha-free");
+    expect(values).toContain("ocfv2/beam-free");
+    expect(values).toContain("ocfv2/iceman-free");
+    // Rotating live ids stay out until the user imports them on the provider page...
+    expect(values).not.toContain("ocfv2/hy4-flash-free");
+    // ...except the ones already in use, which must stay listable.
+    expect(values).toContain("ocfv2/some-live-only-free");
   });
-
   it("re-lists a routed value on any provider, without duplicating or inventing groups", () => {
     const groups = {
       openai: { alias: "openai", models: [{ id: "gpt-5", value: "openai/gpt-5" }] },
