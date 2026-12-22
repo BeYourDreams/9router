@@ -64,6 +64,9 @@ export function applyEnabledModelRows(groups, {
     if (!group) continue;
     const alias = group.alias;
     const enabled = new Set([
+      // The provider page lists the registry's static seed as available, so the
+      // picker must too; only the rotating live catalogue waits for an import.
+      ...getModelsByProviderId(providerId).map((m) => `${alias}/${m.id}`),
       ...customModels.filter((m) => m.providerAlias === alias).map((m) => `${alias}/${m.id}`),
       ...Object.entries(modelAliases).filter(([, full]) => full.startsWith(`${alias}/`)).map(([, full]) => full),
     ]);
