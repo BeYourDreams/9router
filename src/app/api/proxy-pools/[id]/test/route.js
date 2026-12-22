@@ -151,6 +151,37 @@ export async function POST(request, { params }) {
     try { bodyTestUrl = (await request.json())?.testUrl || ""; } catch { /* body optional */ }
 
     const isRelay = proxyPool.type === "vercel" || proxyPool.type === "cloudflare" || proxyPool.type === "deno" || proxyPool.type === "netlify";
+
+    // Clash subscription: test every node through the managed core and store
+    // the latency-sorted list the egress failover walks.
+    if (proxyPool.type === "clash") {
+      const { ensureClashCore, fetchClashNodeList } = await import("@/lib/network/clashCore");
+      const pools = await getProxyPools({ isActive: true });
+      const subscriptions = Object.fromEntries(
+        pools.filter((p) => p.type === "clash" && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
+      );
+      await ensureClashCore(subscriptions);
+      const nodes = await fetchClashNodeList();
+      const alive = nodes.filter((n) => n.alive).length;
+      const now = new Date().toISOString();
+      await updateProxyPool(id, {
+        nodes,
+        lastTestedAt: now,
+        testStatus: alive > 0 ? "active" : "error",
+        lastError: alive > 0 ? null : "No reachable Clash node",
+      });
+      return NextResponse.json({
+        ok: alive > 0,
+        status: 200,
+        elapsedMs: 0,
+        via: "clash",
+        nodeCount: nodes.length,
+        aliveCount: alive,
+        fastestMs: nodes.find((n) => n.alive)?.delay ?? null,
+        testedAt: now,
+      });
+    }
+
     const result = isRelay
       ? await testVercelRelay(proxyPool.proxyUrl, 10000, bodyTestUrl, proxyPool.id)
       : await testProxyUrl({ proxyUrl: proxyPool.proxyUrl });

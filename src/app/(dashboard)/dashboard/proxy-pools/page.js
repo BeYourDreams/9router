@@ -23,6 +23,7 @@ function normalizeFormData(data = {}) {
     name: data.name || "",
     proxyUrl: data.proxyUrl || "",
     noProxy: data.noProxy || "",
+    type: data.type || "http",
     isActive: data.isActive !== false,
     strictProxy: data.strictProxy === true,
   };
@@ -119,6 +120,7 @@ export default function ProxyPoolsPage() {
       name: formData.name.trim(),
       proxyUrl: formData.proxyUrl.trim(),
       noProxy: formData.noProxy.trim(),
+      type: formData.type || "http",
       isActive: formData.isActive === true,
       strictProxy: formData.strictProxy === true,
     };
@@ -839,11 +841,20 @@ export default function ProxyPoolsPage() {
                     {pool.type === "netlify" && (
                       <Badge variant="default" size="sm">netlify relay</Badge>
                     )}
+                    {pool.type === "clash" && (
+                      <Badge variant="default" size="sm">clash subscription</Badge>
+                    )}
                     <Badge variant="default" size="sm">
                       {pool.boundConnectionCount || 0} bound
                     </Badge>
                   </div>
                   <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
+                  {pool.type === "clash" && Array.isArray(pool.nodes) && pool.nodes.length > 0 && (
+                    <p className="text-xs text-text-muted truncate">
+                      {pool.nodes.filter((n) => n.alive).length}/{pool.nodes.length} nodes alive
+                      {pool.nodes.find((n) => n.alive) ? ` · fastest ${pool.nodes.find((n) => n.alive).delay}ms` : ""}
+                    </p>
+                  )}
                   {pool.noProxy ? (
                     <p className="text-xs text-text-muted truncate">No proxy: {pool.noProxy}</p>
                   ) : null}
@@ -1170,11 +1181,25 @@ export default function ProxyPoolsPage() {
             onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
             placeholder="Office Proxy"
           />
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="proxy-pool-type" className="text-sm font-medium text-text-main">Type</label>
+            <select
+              id="proxy-pool-type"
+              value={formData.type || "http"}
+              onChange={(e) => setFormData((prev) => ({ ...prev, type: e.target.value }))}
+              disabled={saving}
+              className="w-full rounded-[14px] border border-border bg-background px-3 py-2 text-sm text-text-main"
+            >
+              <option value="http">HTTP / SOCKS proxy</option>
+              <option value="clash">Clash subscription (YAML)</option>
+            </select>
+          </div>
           <Input
-            label="Proxy URL"
+            label={formData.type === "clash" ? "Subscription URL" : "Proxy URL"}
             value={formData.proxyUrl}
             onChange={(e) => setFormData((prev) => ({ ...prev, proxyUrl: e.target.value }))}
-            placeholder="http://127.0.0.1:7897"
+            placeholder={formData.type === "clash" ? "https://example.com/api/v1/client/subscribe?token=..." : "http://127.0.0.1:7897"}
+            hint={formData.type === "clash" ? "Clash YAML subscription. Refreshed hourly; nodes are tested every 30 minutes and tried in latency order." : undefined}
           />
           <Input
             label="No Proxy"
