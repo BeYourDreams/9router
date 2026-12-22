@@ -1,3 +1,5 @@
+import { listCodeBuddyStaticModels } from "../codebuddyCatalog.js";
+
 export default {
   id: "codebuddy-cn",
   // Short model prefix (cbcn/glm-5.2). "cbcn" = CodeBuddy CN; reserve "cbai"
@@ -47,6 +49,9 @@ export default {
       url: "https://copilot.tencent.com/v2/billing/meter/get-user-resource",
     },
   },
+  // Published chat catalog from the server's product-config payload (the live
+  // resolver refreshes it at runtime; this is the offline fallback).
+  models: listCodeBuddyStaticModels("codebuddy-cn"),
   // Offline fallback for the CLI agent's live catalog. The resolver in
   // services/codebuddyModels.js keeps this current; the 2026-11-20 snapshot
   // below is what /console/enterprises/personal/models publishes. Names carry
