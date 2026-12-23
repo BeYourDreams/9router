@@ -131,3 +131,6 @@ tools/.capture-profiles/
 
 # pi agent session transcripts
 /.pi/
+
+# Serena (LSP agent) local state
+/.serena/
