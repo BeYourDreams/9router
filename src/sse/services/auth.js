@@ -1,5 +1,5 @@
 import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
-import { resolveConnectionProxyConfig, pickProxyPoolId, proxyConfigFromPool, DIRECT_POOL_ID } from "@/lib/network/connectionProxy";
+import { resolveConnectionProxyConfig, pickProxyPoolId, proxyConfigFromPool, filterUsableProxyPoolIds, DIRECT_POOL_ID } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil, MODEL_LOCK_PREFIX, MODEL_LOCK_ALL } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
@@ -90,7 +90,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       let allPools = [];
       if (strategy !== "none") {
         allPools = await getProxyPools({ isActive: true });
-        const poolIds = allPools.filter(p => p.proxyUrl).map(p => p.id);
+        const poolIds = await filterUsableProxyPoolIds(allPools);
         pickedId = pickProxyPoolId(poolIds, strategy, providerId, excludeProxyPoolIds);
       } else if (isOpencode && pickedId && pickedId !== DIRECT_POOL_ID) {
         allPools = await getProxyPools({ isActive: true });

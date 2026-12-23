@@ -1441,5 +1441,15 @@
   "Encrypt gist backup": "加密 Gist 备份",
   "empty = create on first sync": "留空 = 首次同步时创建",
   "Already up to date (no changes to upload)": "已是最新（无需上传更改）",
-  "Synced": "已同步"
+  "Synced": "已同步",
+  "Scheduled Maintenance": "定时维护",
+  "Periodic combo reset and new-model detection": "定期重置组合并检测新模型",
+  "Reset combos every N hours": "每 N 小时重置组合",
+  "Drops every combo's rotation and fallback position so the next request starts at its first model.": "清除每个组合的轮换与回退位置，使下一次请求从第一个模型开始。",
+  "Detect new models every N hours": "每 N 小时检测新模型",
+  "Enables newly published models and seats them at the top of the combos that already use that provider.": "自动启用新发布的模型，并将其置于已使用该提供商的组合顶部。",
+  "Providers to watch": "需要监控的提供商",
+  "Reset combos now": "立即重置组合",
+  "Check providers now": "立即检查提供商",
+  "Last run:": "上次运行："
 }

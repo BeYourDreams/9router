@@ -21,7 +21,7 @@
 import { getSettings, updateSettings, getCombos, updateCombo, getCustomModels, addCustomModel, enableModels, getProviderConnections } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
-import { getProviderAlias } from "@/shared/constants/providers.js";
+import { AI_PROVIDERS, FREE_PROVIDERS, getProviderAlias } from "@/shared/constants/providers.js";
 
 export const MAINTENANCE_SETTINGS_KEY = "maintenanceSchedule";
 export const HOUR_MS = 60 * 60 * 1000;
@@ -152,9 +152,21 @@ export function staticModelIds(providerId) {
 // pass the dashboard guard, and every provider-specific resolver already lives
 // in that handler.
 async function fetchLiveIds(connection) {
+  const { NextRequest } = await import("next/server");
+  // No-auth providers have no connection row: their catalogue is the public
+  // modelsFetcher, served by the suggested-models route (filter included).
+  if (connection.id === "noauth") {
+    const fetcher = AI_PROVIDERS[connection.provider]?.modelsFetcher;
+    if (!fetcher?.url || !fetcher?.type) return null;
+    const { GET } = await import("@/app/api/providers/suggested-models/route.js");
+    const query = new URLSearchParams({ url: fetcher.url, type: fetcher.type });
+    const response = await GET(new NextRequest("http://localhost/api/providers/suggested-models?" + query));
+    if (!response.ok) return null;
+    const data = await response.json();
+    return Array.isArray(data.data) ? data.data.map((m) => m.id).filter(Boolean) : null;
+  }
   const { GET } = await import("@/app/api/providers/[id]/models/route.js");
   // The handler reads request.nextUrl.searchParams, so it needs a NextRequest.
-  const { NextRequest } = await import("next/server");
   const request = new NextRequest("http://localhost/api/providers/" + connection.id + "/models");
   const response = await GET(request, { params: Promise.resolve({ id: connection.id }) });
   if (!response.ok) return null;
@@ -174,6 +186,11 @@ export async function runWatchProviders(settings, nowMs = Date.now()) {
   const byProvider = new Map();
   for (const c of await getProviderConnections()) {
     if (c && c.isActive !== false && selected.has(c.provider) && !byProvider.has(c.provider)) byProvider.set(c.provider, c);
+  }
+  for (const providerId of selected) {
+    if (!byProvider.has(providerId) && FREE_PROVIDERS[providerId]?.noAuth) {
+      byProvider.set(providerId, { id: "noauth", provider: providerId, isActive: true });
+    }
   }
   const connections = [...byProvider.values()];
   const combos = await getCombos();

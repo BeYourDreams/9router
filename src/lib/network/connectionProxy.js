@@ -16,6 +16,24 @@ export function rememberProxyPoolSuccess(providerId, poolId) {
 }
 
 /**
+ * Pool ids that can actually carry traffic right now: a clash pool needs its
+ * managed core tunnel, and a stopped core must never be selected (the egress
+ * would be empty and the request would refuse or leak direct).
+ */
+export async function filterUsableProxyPoolIds(pools) {
+  const out = [];
+  for (const pool of pools || []) {
+    if (!pool?.id || !normalizeString(pool.proxyUrl)) continue;
+    if (pool.type === "clash") {
+      const { getClashEgressConfig } = await import("@/lib/network/clashCore");
+      if (!getClashEgressConfig(pool).tunnelUrl) continue;
+    }
+    out.push(pool.id);
+  }
+  return out;
+}
+
+/**
  * Pick the next egress, skipping exclusions.
  * round-robin: direct first, then last successful pool, then pools in order
  * random:      uniform random pool
@@ -150,6 +168,18 @@ export async function resolveConnectionProxyConfig(
               clashNodeAdvance: egress.advance,
             };
           }
+          // Core down or no alive node: no tunnel exists. strictProxy makes
+          // proxyFetch refuse instead of dialing the real IP (the pool's
+          // subscription URL is not a proxy).
+          return {
+            source: "pool",
+            proxyPoolId: proxyPool.id,
+            proxyPool,
+            connectionProxyEnabled: true,
+            connectionProxyUrl: "",
+            connectionNoProxy: normalizeString(proxyPool.noProxy),
+            strictProxy: true,
+          };
         } else {
           return proxyConfigFromPool(proxyPool);
         }
