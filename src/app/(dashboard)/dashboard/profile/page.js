@@ -749,13 +749,19 @@ const updateOutboundProxy = async (e) => {
         // Watch list is per provider, not per account: one chip per provider
         // that has at least one active connection.
         const seen = new Set();
-        setMaintenanceProviders(
-          (data?.connections || []).filter((c) => {
-            if (!c || c.isActive === false || !c.provider || seen.has(c.provider)) return false;
-            seen.add(c.provider);
-            return true;
-          })
-        );
+        const list = (data?.connections || []).filter((c) => {
+          if (!c || c.isActive === false || !c.provider || seen.has(c.provider)) return false;
+          seen.add(c.provider);
+          return true;
+        });
+        // No-auth free providers (opencode, opencode-free-v2) have no connection
+        // row but always serve: list them so their catalogue can be watched.
+        for (const p of Object.values(AI_PROVIDERS)) {
+          if (!p?.noAuth || p.hidden || !p.modelsFetcher || seen.has(p.id)) continue;
+          seen.add(p.id);
+          list.push({ id: "noauth", provider: p.id, isActive: true });
+        }
+        setMaintenanceProviders(list);
       })
       .catch(() => {});
   }, []);
@@ -1152,8 +1158,8 @@ const observabilityEnabled = settings.enableObservability === true;
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Reset combos every N hours</p>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  Drops every combo's rotation and fallback position so the next request starts at its first model.
-                  {resetCfg.lastRunAt ? " Last run: " + new Date(resetCfg.lastRunAt).toLocaleString() + "." : ""}
+                  Drops every combo&apos;s rotation and fallback position so the next request starts at its first model.
+                  {resetCfg.lastRunAt ? <> Last run: {new Date(resetCfg.lastRunAt).toLocaleString()}.</> : ""}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1180,7 +1186,7 @@ const observabilityEnabled = settings.enableObservability === true;
                 <p className="font-medium text-sm sm:text-base">Detect new models every N hours</p>
                 <p className="text-xs sm:text-sm text-text-muted">
                   Enables newly published models and seats them at the top of the combos that already use that provider.
-                  {watchCfg.lastRunAt ? " Last run: " + new Date(watchCfg.lastRunAt).toLocaleString() + "." : ""}
+                  {watchCfg.lastRunAt ? <> Last run: {new Date(watchCfg.lastRunAt).toLocaleString()}.</> : ""}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1223,7 +1229,7 @@ const observabilityEnabled = settings.enableObservability === true;
                           }
                         >
                           <span className="material-symbols-outlined text-[13px]">{on ? "check" : "add"}</span>
-                          {AI_PROVIDERS[conn.provider]?.name || conn.provider}
+                          {AI_PROVIDERS[conn.provider]?.name || conn.name || conn.provider}
                         </button>
                       );
                     })}
