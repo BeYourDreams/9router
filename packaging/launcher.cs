@@ -37,8 +37,11 @@ class App {
     EnsureBun();
 
     int port = GetPort(args);
-    bool noUpdate = Has(args, "--no-update") || Env("NINEROUTER_NO_AUTO_UPDATE") == "1";
-    bool noBrowser = Has(args, "--no-browser") || Env("NINEROUTER_NO_BROWSER") == "1";
+    // 9router.config.json beside the exe (hot reloaded by update-and-start.mjs).
+    bool cfgUpdate = ConfigBool("autoUpdate", true);
+    bool cfgBrowser = ConfigBool("openBrowser", true);
+    bool noUpdate = Has(args, "--no-update") || Env("NINEROUTER_NO_AUTO_UPDATE") == "1" || !cfgUpdate;
+    bool noBrowser = Has(args, "--no-browser") || Env("NINEROUTER_NO_BROWSER") == "1" || !cfgBrowser;
 
     // Build child args: node <launcher> [--skip-pull|--background-update] <passthrough...>
     var list = new System.Collections.Generic.List<string>();
@@ -238,6 +241,35 @@ class App {
   }
   static bool Has(string[] args, string flag) { for (int i = 0; i < args.Length; i++) if (args[i] == flag) return true; return false; }
   static string Env(string k) { return Environment.GetEnvironmentVariable(k) ?? ""; }
+  // Minimal JSONC read: strip // and /* */ comments, then look for "key": true|false.
+  // ponytail: no JSON library in .NET Framework 4 without a reference; this covers the
+  // flat boolean config. Ceiling: no nested objects. Upgrade: full parser if the schema grows.
+  static string ConfigText() {
+    string path = Path.Combine(Root, "9router.config.json");
+    if (!File.Exists(path)) return "";
+    string raw = File.ReadAllText(path);
+    var sb = new StringBuilder();
+    bool str = false, line = false, block = false;
+    for (int i = 0; i < raw.Length; i++) {
+      char c = raw[i];
+      char n = i + 1 < raw.Length ? raw[i + 1] : ' ';
+      if (line) { if (c == '\n') { line = false; sb.Append(c); } continue; }
+      if (block) { if (c == '*' && n == '/') { block = false; i++; } continue; }
+      if (str) { sb.Append(c); if (c == 92 && i + 1 < raw.Length) sb.Append(raw[++i]); else if (c == '"') str = false; continue; }
+      if (c == '"') { str = true; sb.Append(c); continue; }
+      if (c == '/' && n == '/') { line = true; i++; continue; }
+      if (c == '/' && n == '*') { block = true; i++; continue; }
+      sb.Append(c);
+    }
+    return sb.ToString();
+  }
+  static bool ConfigBool(string key, bool fallback) {
+    string text = ConfigText();
+    if (text.Length == 0) return fallback;
+    var m = System.Text.RegularExpressions.Regex.Match(text, "\"" + key + "\"[ ]?:[ ]*(true|false)");
+    if (!m.Success) return fallback;
+    return m.Groups[1].Value == "true";
+  }
   static string EnvOr(string k, string fb) { string v = Env(k); return v.Length > 0 ? v : fb; }
   static string Q(string s) { return s.IndexOf(' ') >= 0 ? "\"" + s + "\"" : s; }
   static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch {} }

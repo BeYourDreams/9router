@@ -13,6 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { setExeTitle, writeReleaseStamp } from './releaseStamp.mjs';
+import { readConfig, updateIntervalMinutes } from './appConfig.cjs';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 
 // Windows: Node trusts only its bundled roots, so a corporate root CA that lives in the
@@ -415,13 +416,10 @@ async function update(opts) {
   return release;
 }
 
-function autoUpdateIntervalMs() {
+function autoUpdateIntervalMs(opts) {
   // ponytail: minutes; default 10. 0 disables. Ceiling: no jitter (single local instance).
-
-  const raw = process.env.NINEROUTER_AUTO_UPDATE_INTERVAL_MIN;
-  if (raw === '0') return 0;
-  const min = Number.parseInt(raw || '', 10);
-  return (Number.isFinite(min) && min > 0 ? min : 10) * 60 * 1000;
+  // Env var wins; otherwise 9router.config.json, re-read on every tick => hot reload.
+  return updateIntervalMinutes(opts.projectRoot) * 60 * 1000;
 }
 
 async function start(initialRelease, opts) {
@@ -490,13 +488,34 @@ async function start(initialRelease, opts) {
     }
   };
 
-  const intervalMs = opts.autoUpdate ? autoUpdateIntervalMs() : 0;
+  // Hot reload: every 5s compare the interval from 9router.config.json with the armed one
+  // and re-arm on change. autoUpdate=false just skips the update, the timer keeps watching
+  // the file so flipping it back takes effect without a restart.
   let timer = null;
-  if (intervalMs > 0) {
-    console.log('[9router] auto-update every ' + Math.round(intervalMs / 60000) + ' min (set NINEROUTER_AUTO_UPDATE=0 or NINEROUTER_AUTO_UPDATE_INTERVAL_MIN=0 to disable)');
-    timer = setInterval(() => { void maybeAutoUpdate(); }, intervalMs);
-    if (timer.unref) timer.unref();
-  }
+  let armedMs = -1;
+  const armTimer = () => {
+    // autoUpdate hot reload: the config file can enable it even if the launcher
+    // snapshot disabled it (--skip-pull). skipPull/ENV still win (offline mode).
+    let enable = opts.autoUpdate;
+    if (!enable && !opts.skipPull) {
+      try { enable = readConfig(opts.projectRoot || PROJECT_ROOT).autoUpdate; } catch {}
+    }
+    const wanted = enable ? autoUpdateIntervalMs(opts) : 0;
+    if (wanted === armedMs) return;
+    armedMs = wanted;
+    if (timer) clearInterval(timer);
+    timer = null;
+    if (wanted > 0) {
+      console.log('[9router] auto-update every ' + Math.round(wanted / 60000) + ' min (9router.config.json: updateCheckIntervalMinutes; 0 disables)');
+      timer = setInterval(() => { void maybeAutoUpdate(); }, wanted);
+      if (timer.unref) timer.unref();
+    } else {
+      console.log('[9router] auto-update disabled (9router.config.json: updateCheckIntervalMinutes=0)');
+    }
+  };
+  armTimer();
+  const configTimer = setInterval(armTimer, 5000);
+  if (configTimer.unref) configTimer.unref();
 
   try {
     while (!stopping) {

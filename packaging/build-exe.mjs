@@ -12,6 +12,7 @@
 //   scripts/update-and-start.mjs download + sha256 + extract + start + background update
 //   .releases/<tag>/             one pre-extracted release, so the first start is offline
 //   .releases/.current           release to serve; a newer GitHub tag replaces it in background
+//   9router.config.json          version / autoUpdate / updateCheckIntervalMinutes (hot reloaded)
 //
 // Everything lives under packaging/ on purpose: scripts/ is a BUILD_INPUT, so a new
 // file there would mark the running production build stale.
@@ -241,9 +242,13 @@ if (opts.slim && !opts.prebaked) {
 
 // 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
 mkdirSync(join(outDir, "scripts"), { recursive: true });
-for (const name of ["update-and-start.mjs", "releaseStamp.mjs", "launcher-swap.mjs"]) {
+for (const name of ["update-and-start.mjs", "releaseStamp.mjs", "launcher-swap.mjs", "appConfig.cjs"]) {
   copyFileSync(join(PROJECT_ROOT, "scripts", name), join(outDir, "scripts", name));
 }
+// Beside the exe: the editable config (comments + defaults) and the template the
+// launcher recreates it from if deleted.
+copyFileSync(join(PROJECT_ROOT, "packaging", "9router.config.json"), join(outDir, "9router.config.json"));
+copyFileSync(join(PROJECT_ROOT, "packaging", "9router.config.json"), join(outDir, "scripts", "9router.config.template.json"));
 for (const name of ["enable-autostart.cmd", "disable-autostart.cmd"]) {
   const f = join(PROJECT_ROOT, "packaging", name);
   if (existsSync(f)) copyFileSync(f, join(outDir, name));
