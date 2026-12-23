@@ -59,6 +59,13 @@
    `node scripts/start-server.mjs --sandbox --port 20127` when the change touches the
    server itself). Do not skip it because dev worked — dev compiles nothing.
 
+## 项目规则
+
+1. **非必要不启动程序**: only start a program (dev server, build, etc.) when the task requires it; otherwise leave it stopped.
+2. **太慢**: avoid operations that are too slow unless necessary; prefer fast equivalents.
+3. **验证代码问题只用 test**: verification of code issues is done via tests only (no manual server probing).
+4. **必须构建时合并到最后统一构建验证**: when a build is required, fold the build into the last step and do a single unified build verification.
+
 ## 长任务与卡死（必读）
 
 > ⛔ **规则：任何前台命令都不得超过工具超时（默认 120s）；长任务一律后台运行。**
