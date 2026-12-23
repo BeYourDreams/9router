@@ -13,6 +13,14 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { setExeTitle, writeReleaseStamp } from './releaseStamp.mjs';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+
+// Windows: Node trusts only its bundled roots, so a corporate root CA that lives in the
+// OS store makes every GitHub fetch fail ("unable to verify the first certificate") and
+// the update check silently keeps the old release. Merge the system store in at startup.
+if (process.platform === 'win32' && typeof getCACertificates === 'function') {
+  try { setDefaultCACertificates([...getCACertificates('default'), ...getCACertificates('system')]); } catch {}
+}
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
@@ -495,11 +503,10 @@ async function start(initialRelease, opts) {
       restartWanted = false;
       const c = spawnServer();
       // Next sets process.title = "next-server (v...)" in its own process; on Windows that is
-      // the shared console title, so re-assert ours once the child is up (and after every restart).
-      const reassertTitle = () => setExeTitle(join(opts.projectRoot, ".releases"), release.tag);
-      const titleTimer = setInterval(reassertTitle, 1000);
+      // the shared console title. One late re-assert loses to any later write, so keep ours
+      // ticking for as long as the child runs (it also tracks a hot reloaded release).
+      const titleTimer = setInterval(() => setExeTitle(join(opts.projectRoot, ".releases"), release.tag), 1000);
       if (titleTimer.unref) titleTimer.unref();
-      c.once("spawn", () => setTimeout(() => { clearInterval(titleTimer); reassertTitle(); }, 3000).unref());
       const code = await new Promise((done, fail) => {
         c.once('error', fail);
         c.once('exit', (code, signal) => done(signal ? 1 : (code ?? 1)));
