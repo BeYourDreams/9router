@@ -9,6 +9,7 @@ import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
 import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
+import { AI_PROVIDERS } from "@/shared/constants/providers";
 
 export default function ProfilePage() {
   const { theme, setTheme, isDark } = useTheme();
@@ -744,7 +745,18 @@ const updateOutboundProxy = async (e) => {
   useEffect(() => {
     fetch("/api/providers")
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setMaintenanceProviders((data?.connections || []).filter((c) => c && c.isActive !== false)))
+      .then((data) => {
+        // Watch list is per provider, not per account: one chip per provider
+        // that has at least one active connection.
+        const seen = new Set();
+        setMaintenanceProviders(
+          (data?.connections || []).filter((c) => {
+            if (!c || c.isActive === false || !c.provider || seen.has(c.provider)) return false;
+            seen.add(c.provider);
+            return true;
+          })
+        );
+      })
       .catch(() => {});
   }, []);
 
@@ -1193,16 +1205,16 @@ const observabilityEnabled = settings.enableObservability === true;
               <div className="pt-2 border-t border-border/50">
                 <p className="text-xs sm:text-sm font-medium mb-2">Providers to watch</p>
                 {maintenanceProviders.length === 0 ? (
-                  <p className="text-xs text-text-muted italic">No active provider connections.</p>
+                  <p className="text-xs text-text-muted italic">No active providers</p>
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     {maintenanceProviders.map((conn) => {
-                      const on = watchCfg.connections?.[conn.id] === true;
+                      const on = watchCfg.connections?.[conn.provider] === true;
                       return (
                         <button
-                          key={conn.id}
+                          key={conn.provider}
                           type="button"
-                          onClick={() => toggleMaintenanceProvider(conn.id)}
+                          onClick={() => toggleMaintenanceProvider(conn.provider)}
                           className={
                             "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors " +
                             (on
@@ -1211,7 +1223,7 @@ const observabilityEnabled = settings.enableObservability === true;
                           }
                         >
                           <span className="material-symbols-outlined text-[13px]">{on ? "check" : "add"}</span>
-                          {conn.name || conn.provider}
+                          {AI_PROVIDERS[conn.provider]?.name || conn.provider}
                         </button>
                       );
                     })}

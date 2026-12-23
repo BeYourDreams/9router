@@ -35,6 +35,8 @@ export default {
   ],
   passthroughModels: true,
   // Mirror OpenCode Free's live catalogue; the sidecar's /v1/models only knows
-  // the models this process has seen, not the full free tier.
-  modelsFetcher: { url: "https://opencode.ai/zen/v1/models", type: "opencode-free" },
+  // the models this process has seen, not the full free tier. Own filter type
+  // (shared body, separately registered) so this lane's catalogue can diverge
+  // from opencode's without touching it.
+  modelsFetcher: { url: "https://opencode.ai/zen/v1/models", type: "opencode-free-v2" },
 };

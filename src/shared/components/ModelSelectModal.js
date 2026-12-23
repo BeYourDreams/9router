@@ -491,12 +491,15 @@ export default function ModelSelectModal({
       groups[providerId] = { ...group, models: [...group.models] };
     });
 
-    // Filter out disabled models per provider (disabled keyed by storage alias OR providerId)
+    // Filter out disabled models per provider, keyed by the storage alias the
+    // provider page manages. A providerId-keyed entry for an aliased registry
+    // provider is an orphan (nothing in the UI writes or clears it — backup
+    // restores used to create them), so it must not hide models here.
     Object.entries(groups).forEach(([providerId, group]) => {
       const aliasKey = getProviderAlias(providerId);
       const disabledIds = new Set([
         ...(disabledModels[aliasKey] || []),
-        ...(disabledModels[providerId] || []),
+        ...(aliasKey === providerId ? (disabledModels[providerId] || []) : []),
       ]);
       if (disabledIds.size === 0) return;
       group.models = group.models.filter((m) => !disabledIds.has(m.id));
