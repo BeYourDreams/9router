@@ -11,6 +11,16 @@ import net from "node:net";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
+// Windows: Node only trusts its bundled roots, so a corporate/proxy CA in the
+// OS store makes GitHub and subscription fetches fail with "unable to verify
+// the first certificate" (and mihomo never gets downloaded). Merge the system
+// store in once, the same way scripts/update-and-start.mjs does.
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+
+if (process.platform === "win32" && typeof getCACertificates === "function") {
+  try { setDefaultCACertificates([...getCACertificates("default"), ...getCACertificates("system")]); } catch { /* ignore */ }
+}
+
 export const CLASH_GROUP_NAME = "POOL";
 const CONTROLLER_HOST = "127.0.0.1";
 const DEFAULT_CONTROLLER_PORT = 9090;
