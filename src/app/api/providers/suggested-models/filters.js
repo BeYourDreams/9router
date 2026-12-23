@@ -6,6 +6,15 @@ const KNOWN_FREE_OPENCODE_MODELS = ["big-pickle"];
 // Upstream returns "Model is unavailable" for this id (2026-09-02) — re-enable when fixed
 const DEAD_FREE_OPENCODE_MODELS = new Set(["deepseek-v4-flash-free"]);
 
+// Shared body for the OpenCode free lanes (oc / ocfv2): the free tier is keyed
+// on the "-free" id suffix, one id never carries it (big-pickle), and dead ids
+// are excluded. Each lane registers its own FILTERS entry so their catalogues
+// can diverge without touching the other.
+const opencodeFreeLaneFilter = (models) =>
+  models
+    .filter((m) => (m.id?.endsWith("-free") || KNOWN_FREE_OPENCODE_MODELS.includes(m.id)) && !DEAD_FREE_OPENCODE_MODELS.has(m.id))
+    .map((m) => ({ id: m.id, name: m.id }));
+
 export const FILTERS = {
   "openrouter-free": (models) =>
     models
@@ -18,10 +27,10 @@ export const FILTERS = {
       .map((m) => ({ id: m.id, name: m.name, contextLength: m.context_length }))
       .sort((a, b) => b.contextLength - a.contextLength),
 
-  "opencode-free": (models) =>
-    models
-      .filter((m) => (m.id?.endsWith("-free") || KNOWN_FREE_OPENCODE_MODELS.includes(m.id)) && !DEAD_FREE_OPENCODE_MODELS.has(m.id))
-      .map((m) => ({ id: m.id, name: m.id })),
+  "opencode-free": opencodeFreeLaneFilter,
+  // OpenCode Free v2 mirrors the same free lane; registered separately so the
+  // two providers' catalogues can diverge without touching each other.
+  "opencode-free-v2": opencodeFreeLaneFilter,
 
   // Go subscription catalogue — every /models id is selectable; the endpoint lane
   // per model is resolved by the family regex (see open-sse/providers/models/helpers.js)

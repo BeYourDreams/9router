@@ -60,6 +60,14 @@ function isModuleMissing(error) {
   return code === "MODULE_NOT_FOUND" || code === "ERR_MODULE_NOT_FOUND";
 }
 
+// A JS-only install (npm skipped the platform optionalDependency carrying the
+// .node binding) fails at import time with a native-module error instead of
+// MODULE_NOT_FOUND. Treat it like a missing package so the runtime-dir
+// reinstall below can pull the binding.
+function isBrokenNativeBinding(error) {
+  return /failed to load native module/i.test(String(error?.message || ""));
+}
+
 function npmInstall(pkg, version) {
   const cwd = getRuntimeDir();
   fs.mkdirSync(cwd, { recursive: true });
@@ -122,7 +130,7 @@ async function load(pkg) {
   try {
     return await import(/* webpackIgnore: true */ /* @vite-ignore */ pkg);
   } catch (error) {
-    if (!isModuleMissing(error)) throw error;
+    if (!isModuleMissing(error) && !isBrokenNativeBinding(error)) throw error;
   }
   // 2) Already present in the runtime dir from a previous install. A copy below
   // the declared floor is skipped outright (not resolved first): the CJS
@@ -135,7 +143,7 @@ async function load(pkg) {
       const entry = resolveRuntimeEntry(runtimeRequire, pkg);
       return unwrapCjsNamespace(await import(/* webpackIgnore: true */ /* @vite-ignore */ pathToFileURL(entry).href));
     } catch (error) {
-      if (!isModuleMissing(error)) throw error;
+      if (!isModuleMissing(error) && !isBrokenNativeBinding(error)) throw error;
     }
   }
   // 3) Download on demand, then import from the runtime dir.
@@ -147,12 +155,15 @@ async function load(pkg) {
     return await runtimeImport();
   } catch (error) {
     // npm exits 0 even on partially-extracted installs; wipe and retry once.
-    if (!isModuleMissing(error)) throw error;
+    // A broken-binding copy (optional deps skipped) gets the same treatment.
+    if (!isModuleMissing(error) && !isBrokenNativeBinding(error)) throw error;
     fs.rmSync(path.join(getRuntimeDir(), "node_modules", pkg), { recursive: true, force: true });
     await installIntoRuntime(pkg, version);
     return runtimeImport();
   }
 }
+
+export const __test__ = { isModuleMissing, isBrokenNativeBinding };
 
 export function loadRuntimeDep(pkg) {
   if (!inflight.has(pkg)) {

@@ -12,7 +12,7 @@
 // Settings live in one blob:
 //   maintenanceSchedule: {
 //     resetCombos:    { enabled, intervalHours, lastRunAt },
-//     watchProviders: { enabled, intervalHours, connections: { [id]: true }, lastRunAt, lastSeen: { [provider]: [ids] } },
+//     watchProviders: { enabled, intervalHours, connections: { [providerId]: true }, lastRunAt, lastSeen: { [provider]: [ids] } },
 //   }
 //
 // lastRunAt makes the interval survive restarts, lastSeen keeps a model from being
@@ -166,10 +166,16 @@ async function fetchLiveIds(connection) {
 export async function runWatchProviders(settings, nowMs = Date.now()) {
   const cfg = readMaintenanceSchedule(settings).watchProviders;
   if (!cfg.enabled || !isDue(cfg.lastRunAt, cfg.intervalHours, nowMs)) return false;
+  // connections keys are provider ids (UI shows one chip per provider, not per
+  // account); the first active connection of each selected provider does the work.
   const selected = new Set(Object.keys(cfg.connections));
   if (selected.size === 0) return false;
 
-  const connections = (await getProviderConnections()).filter((c) => c.isActive !== false && selected.has(c.id));
+  const byProvider = new Map();
+  for (const c of await getProviderConnections()) {
+    if (c && c.isActive !== false && selected.has(c.provider) && !byProvider.has(c.provider)) byProvider.set(c.provider, c);
+  }
+  const connections = [...byProvider.values()];
   const combos = await getCombos();
   const lastSeen = { ...cfg.lastSeen };
   const summary = [];

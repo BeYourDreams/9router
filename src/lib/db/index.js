@@ -154,12 +154,15 @@ function applyEnabledAllowList(db, payload) {
   }
   const customModels = [];
   for (const r of db.all("SELECT value FROM kv WHERE scope = 'customModels'")) customModels.push(parseJson(r.value, {}));
+  // Keys the dashboard manages: storage aliases (provider id for compatible
+  // providers, registry alias otherwise). Raw provider ids of aliased registry
+  // providers are deliberately absent — a disabledModels entry under such an id
+  // is an orphan no UI page reads or clears.
   const keys = new Set([
     ...Object.keys(enabled),
     ...(payload.providerConnections || []).map(c => modelStorageKey(c.provider)),
     ...customModels.map(m => m.providerAlias),
     ...Object.keys(PROVIDER_ID_TO_ALIAS).map(modelStorageKey),
-    ...Object.keys(PROVIDER_ID_TO_ALIAS),
     ...Object.values(PROVIDER_ID_TO_ALIAS),
   ]);
   for (const key of keys) {
