@@ -53,7 +53,7 @@
    (A plain `.next` build is only for an actual release, and only when nothing is
    running on 20128.)
 
-2. **Verify before you report done.** A green unit test file is not verification — exercise the changed path against the running 20127 server (`curl` the API, or log in at `http://localhost:20127/dashboard`) and show the real result. **After verification, stop the 20127 sandbox process unless the user explicitly asked to keep it running.**
+2. **Verify before you report done.** A green unit test file is not verification — exercise the changed path against the running 20127 server (`curl` the API, or log in at `http://localhost:20127/dashboard`) and show the real result. Prefer `npm run dev -- --sandbox --port 20127` for fast iteration; use `node scripts/start-server.mjs --sandbox --port 20127` when verifying the built output. **After verification, stop the 20127 sandbox process unless the user explicitly asked to keep it running.**
 
 3. **`npm run build -- --sandbox` must succeed before the work is finished** (plus
    `node scripts/start-server.mjs --sandbox --port 20127` when the change touches the
@@ -63,7 +63,7 @@
 
 1. **非必要不启动程序**: only start a program (dev server, build, etc.) when the task requires it; otherwise leave it stopped.
 2. **太慢**: avoid operations that are too slow unless necessary; prefer fast equivalents.
-3. **验证代码问题只用 test**: verification of code issues is done via tests only (no manual server probing).
+3. **验证代码问题优先 test，运行时/UI 验证可用 dev**: pure logic uses tests; runtime/UI verification may run `npm run dev -- --sandbox --port 20127` directly (faster than build + start). Stop it after checking; keep the final unified build as the last step when a build is required.
 4. **必须构建时合并到最后统一构建验证**: when a build is required, fold the build into the last step and do a single unified build verification.
 
 ## 长任务与卡死（必读）
