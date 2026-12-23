@@ -61,8 +61,28 @@ try {
 } catch {}
 const port = Number(portFlag) || Number((args.find((a) => a.startsWith("--port=")) || "").slice(7)) || Number(process.env.PORT) || 20128;
 // --skip-pull is update-and-start's offline mode: serve the bundled release, no network.
-const noUpdate = args.includes("--no-update") || process.env.NINEROUTER_NO_AUTO_UPDATE === "1";
-const noBrowser = args.includes("--no-browser") || process.env.NINEROUTER_NO_BROWSER === "1";
+// 9router.config.json beside the exe. Read once here for the flags; the child
+// (update-and-start.mjs) re-reads it when arming the update timer, so edits are hot.
+// Missing file => write the commented template so there is something to edit.
+const { readConfig: readAppConfig, ensureConfig } = require(join(root, "scripts", "appConfig.cjs"));
+const fs = require("node:fs");
+let template;
+try { template = fs.readFileSync(join(root, "scripts", "9router.config.template.json"), "utf8"); }
+catch { try { template = fs.readFileSync(join(root, "9router.config.json"), "utf8"); } catch {} }
+if (template) ensureConfig(root, template);
+const appConfig = readAppConfig(root);
+// version: fill from the bundled .releases/.current marker if left empty
+if (!appConfig.version) {
+  try {
+    const version = fs.readFileSync(join(root, ".releases", ".current"), "utf8").trim();
+    if (version) {
+      appConfig.version = version;
+      fs.writeFileSync(configPathOf(root), JSON.stringify(appConfig, null, 2) + "\n", "utf8");
+    }
+  } catch {}
+}
+const noUpdate = args.includes("--no-update") || process.env.NINEROUTER_NO_AUTO_UPDATE === "1" || !appConfig.autoUpdate;
+const noBrowser = args.includes("--no-browser") || process.env.NINEROUTER_NO_BROWSER === "1" || !appConfig.openBrowser;
 
 const child = spawn(
   nodeExe,
