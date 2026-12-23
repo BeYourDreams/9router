@@ -110,13 +110,13 @@ jobs:
         run: |
           set -euo pipefail
           ASSETS=(9router-standalone-*.tar.gz 9router-standalone-*.tar.gz.sha256)
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          NOTES="$(node scripts/release-notes.mjs "$TAG")"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes "$NOTES"
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG" \
-              --generate-notes
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
           fi
+          gh release edit "$TAG" --notes "$NOTES"
           gh release edit "$TAG" --latest
 
   # Minimal Windows bundle: tiny 9router.exe (C# bootstrapper) downloads node/bun
