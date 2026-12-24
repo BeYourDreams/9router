@@ -1,14 +1,25 @@
 // Background maintenance for Clash subscription pools:
-// - every hour: re-fetch each subscription URL (the core refreshes its
-//   proxy-providers on the same interval) and stamp lastSyncedAt;
-// - every 30 minutes: delay-test every node in the shared group and persist
-//   the latency-sorted node list that egress failover walks.
-import { getProxyPools, updateProxyPool } from "@/models";
+// - configurable interval (hours): re-fetch each subscription URL and stamp lastSyncedAt;
+// - configurable interval (hours): delay-test every node in the shared group and persist
+//   the latency-sorted node list that egress failover walks, with latency < proxyMaxLatencyMs.
+import { getProxyPools, updateProxyPool, getSettings } from "@/models";
 import { ensureClashCore, fetchClashNodeList, fetchWithProxyFallback } from "@/lib/network/clashCore";
 
-const REFRESH_INTERVAL_MS = 60 * 60 * 1000;
-const TEST_INTERVAL_MS = 30 * 60 * 1000;
+const DEFAULT_REFRESH_HOURS = 1;
+const DEFAULT_TEST_HOURS = 0.5;
+const DEFAULT_MAX_LATENCY_MS = 3000;
 const REQUEST_TIMEOUT_MS = 20000;
+
+function hoursToMs(hours, fallbackHours) {
+  const n = Number(hours);
+  if (!Number.isFinite(n) || n <= 0) return fallbackHours * 60 * 60 * 1000;
+  return Math.max(60_000, n * 60 * 60 * 1000);
+}
+
+function maxLatencyMs(settings) {
+  const n = Number(settings?.proxyMaxLatencyMs);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_LATENCY_MS;
+}
 
 async function activeClashPools() {
   const pools = await getProxyPools({ isActive: true });
@@ -50,6 +61,8 @@ export async function refreshClashSubscriptions() {
 export async function testClashNodes() {
   const pools = await activeClashPools();
   if (pools.length === 0) return;
+  const settings = await getSettings();
+  const maxMs = maxLatencyMs(settings);
   let nodes;
   try {
     await ensureClashCore(subscriptionsOf(pools));
@@ -66,6 +79,12 @@ export async function testClashNodes() {
     }
     return;
   }
+  // Only keep nodes whose measured latency meets the configured ceiling.
+  nodes = nodes.map((n) =>
+    n.alive && Number.isFinite(n.delay) && n.delay < maxMs
+      ? n
+      : { ...n, alive: false, delay: null }
+  );
   const alive = nodes.filter((n) => n.alive).length;
   const now = new Date().toISOString();
   for (const pool of pools) {
@@ -78,17 +97,33 @@ export async function testClashNodes() {
   }
 }
 
-export function startClashSchedulers() {
-  if (globalThis.__clashSchedulers) return;
-  const refresh = setInterval(() => { refreshClashSubscriptions().catch(() => {}); }, REFRESH_INTERVAL_MS);
-  const test = setInterval(() => { testClashNodes().catch(() => {}); }, TEST_INTERVAL_MS);
+// Re-arm timers when settings change (hours-based intervals, hot reloadable).
+export async function configureClashSchedulers(settings = null) {
+  const cfg = settings || await getSettings();
+  if (globalThis.__clashSchedulers) {
+    clearInterval(globalThis.__clashSchedulers.refresh);
+    clearInterval(globalThis.__clashSchedulers.test);
+  }
+  const refresh = setInterval(
+    () => { refreshClashSubscriptions().catch(() => {}); },
+    hoursToMs(cfg.clashRefreshIntervalHours, DEFAULT_REFRESH_HOURS)
+  );
+  const test = setInterval(
+    () => { testClashNodes().catch(() => {}); },
+    hoursToMs(cfg.clashTestIntervalHours, DEFAULT_TEST_HOURS)
+  );
   refresh.unref?.();
   test.unref?.();
   globalThis.__clashSchedulers = { refresh, test };
+  return globalThis.__clashSchedulers;
+}
+
+export function startClashSchedulers() {
   // Sync shortly after boot instead of waiting a full interval.
   const kickoff = setTimeout(() => {
     refreshClashSubscriptions().catch(() => {});
     testClashNodes().catch(() => {});
   }, 10_000);
   kickoff.unref?.();
+  return configureClashSchedulers();
 }

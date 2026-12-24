@@ -1192,14 +1192,15 @@ export default function ProxyPoolsPage() {
             >
               <option value="http">HTTP / SOCKS proxy</option>
               <option value="clash">Clash subscription (YAML)</option>
+              <option value="json">Proxy list JSON (auto fetch)</option>
             </select>
           </div>
           <Input
-            label={formData.type === "clash" ? "Subscription URL" : "Proxy URL"}
+            label={formData.type === "clash" ? "Subscription URL" : formData.type === "json" ? "JSON List URL" : "Proxy URL"}
             value={formData.proxyUrl}
             onChange={(e) => setFormData((prev) => ({ ...prev, proxyUrl: e.target.value }))}
-            placeholder={formData.type === "clash" ? "https://example.com/api/v1/client/subscribe?token=..." : "http://127.0.0.1:7897"}
-            hint={formData.type === "clash" ? "Clash YAML subscription. Refreshed hourly; nodes are tested every 30 minutes and tried in latency order." : undefined}
+            placeholder={formData.type === "clash" ? "https://example.com/api/v1/client/subscribe?token=..." : formData.type === "json" ? "https://cdn.jsdelivr.net/gh/.../data.json" : "http://127.0.0.1:7897"}
+            hint={formData.type === "clash" ? "Clash YAML subscription. Refreshed hourly; nodes are tested every 30 minutes and tried in latency order." : formData.type === "json" ? "JSON proxy list. Fetched on schedule; proxies are latency-tested and only < max latency are activated." : undefined}
           />
           <Input
             label="No Proxy"

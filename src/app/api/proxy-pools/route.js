@@ -7,7 +7,7 @@ function toBoolean(value) {
   return undefined;
 }
 
-const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify", "clash"];
+const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify", "clash", "json"];
 
 function normalizeProxyPoolInput(body = {}) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -93,6 +93,20 @@ export async function POST(request) {
         .then(({ refreshClashSubscriptions, testClashNodes }) => {
           refreshClashSubscriptions().catch(() => {});
           testClashNodes().catch(() => {});
+        })
+        .catch(() => {});
+    }
+    // JSON subscription pools: add the URL to the fetcher list and refresh now.
+    if (proxyPool.type === "json") {
+      import("@/lib/proxyListFetcher")
+        .then(async ({ refreshProxyList }) => {
+          const { getSettings, updateSettings } = await import("@/lib/localDb");
+          const settings = await getSettings();
+          const urls = Array.isArray(settings.proxyListUrls) ? settings.proxyListUrls : [];
+          if (!urls.includes(proxyPool.proxyUrl)) {
+            await updateSettings({ proxyListUrls: [...urls, proxyPool.proxyUrl] });
+          }
+          await refreshProxyList().catch(() => {});
         })
         .catch(() => {});
     }

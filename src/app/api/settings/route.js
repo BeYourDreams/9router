@@ -126,6 +126,20 @@ export async function PATCH(request) {
       applyOutboundProxyEnv(settings);
     }
 
+    // Re-arm proxy pool schedulers when intervals / latency ceiling / JSON URLs change.
+    if (
+      Object.prototype.hasOwnProperty.call(body, "clashRefreshIntervalHours") ||
+      Object.prototype.hasOwnProperty.call(body, "clashTestIntervalHours") ||
+      Object.prototype.hasOwnProperty.call(body, "proxyListRefreshIntervalHours") ||
+      Object.prototype.hasOwnProperty.call(body, "proxyMaxLatencyMs") ||
+      Object.prototype.hasOwnProperty.call(body, "proxyListUrls")
+    ) {
+      Promise.all([
+        import("@/lib/clashScheduler.js").then(({ configureClashSchedulers }) => configureClashSchedulers(settings)),
+        import("@/lib/proxyListFetcher.js").then(({ configureProxyListScheduler }) => configureProxyListScheduler(settings)),
+      ]).catch((error) => console.warn("[ProxySchedulers] settings update failed:", error.message));
+    }
+
     // Start/stop the maintenance scheduler to match the new schedule.
     if (Object.prototype.hasOwnProperty.call(body, "maintenanceSchedule")) {
       import("@/lib/maintenanceScheduler.js")

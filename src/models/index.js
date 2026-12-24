@@ -1,5 +1,7 @@
 // Database Models - Export all from localDb
 export {
+  getSettings,
+  updateSettings,
   getProviderConnections,
   getProviderConnectionById,
   createProviderConnection,

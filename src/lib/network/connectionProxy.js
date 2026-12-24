@@ -21,9 +21,18 @@ export function rememberProxyPoolSuccess(providerId, poolId) {
  * would be empty and the request would refuse or leak direct).
  */
 export async function filterUsableProxyPoolIds(pools) {
+  let maxMs = 3000;
+  try {
+    const { getSettings } = await import("@/lib/localDb");
+    const s = await getSettings();
+    const n = Number(s?.proxyMaxLatencyMs);
+    if (Number.isFinite(n) && n > 0) maxMs = n;
+  } catch {}
   const out = [];
   for (const pool of pools || []) {
     if (!pool?.id || !normalizeString(pool.proxyUrl)) continue;
+    if (pool.type === "json") continue; // config source, not a direct egress
+    if (Number.isFinite(pool.latencyMs) && pool.latencyMs >= maxMs) continue;
     if (pool.type === "clash") {
       const { getClashEgressConfig } = await import("@/lib/network/clashCore");
       if (!getClashEgressConfig(pool).tunnelUrl) continue;
@@ -78,6 +87,8 @@ export function proxyConfigFromPool(proxyPool) {
   // Clash pools egress through the core tunnel resolved in
   // resolveConnectionProxyConfig; their proxyUrl is a subscription, not a proxy.
   if (proxyPool.type === "clash") return null;
+  // JSON pools are a subscription list source, not a usable proxy endpoint.
+  if (proxyPool.type === "json") return null;
 
   const proxyUrl = normalizeString(proxyPool.proxyUrl);
   if (!proxyUrl) return null;
