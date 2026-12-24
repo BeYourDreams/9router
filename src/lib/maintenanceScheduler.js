@@ -115,7 +115,7 @@ export async function applyNewProviderModels({ providerId, liveIds, lastSeen = {
   const alias = getProviderAlias(providerId);
   // First sight of a provider only records the catalogue: treating the whole
   // existing list as "new" would import and pin hundreds of models at once.
-  if (!Array.isArray(lastSeen[providerId])) return { added: [], pinned: [], baseline: true };
+// removed: diffNewModelIds handles non-array previousIds
   const fresh = diffNewModelIds(lastSeen[providerId], liveIds);
   if (fresh.length === 0) return { added: [], pinned: [] };
 
