@@ -45,35 +45,46 @@ function assetUrl() {
   return `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-${os}-${arch}-v${MIHOMO_VERSION}.${ext}`;
 }
 
-// Download with fallbacks: env proxy -> local clash (127.0.0.1:7890) -> direct.
-// A 5xx from one route means that route failed, so the next one is tried; a
-// 4xx is a real answer from the origin and is returned as-is.
+// Download with fallbacks: explicit proxy -> env proxy -> direct.
+// No hardcoded local proxy: a resident mihomo/FlClash on 127.0.0.1:7890 may
+// break TLS for public URLs and masks the real error. Opt in via
+// NINEROUTER_CLASH_SUBSCRIPTION_PROXY when a proxy is actually needed.
+// Caller signal wins; default 30s. Errors aggregate per route for diagnosis.
 export async function fetchWithProxyFallback(url, init = {}) {
   const attempt = async (proxyUri) => {
     const dispatcher = proxyUri
       ? new ProxyAgent({ uri: proxyUri, connect: { timeout: 10000 } })
       : undefined;
-    const res = await undiciFetch(url, {
-      ...init,
-      ...(dispatcher ? { dispatcher } : { signal: AbortSignal.timeout(15000) }),
-    });
-    if (!res.ok && res.status >= 500) throw new Error(`HTTP ${res.status}`);
-    return res;
+    try {
+      const res = await undiciFetch(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(30000),
+        ...(dispatcher ? { dispatcher } : {}),
+      });
+      if (!res.ok && res.status >= 500) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } finally {
+      try { await dispatcher?.close?.(); } catch { /* ignore */ }
+    }
   };
+
   const routes = [];
-  const envProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || "";
-  if (envProxy) routes.push(envProxy);
-  routes.push("http://127.0.0.1:7890");
-  routes.push(null);
-  let lastError = null;
-  for (const route of routes) {
+  const explicit = (process.env.NINEROUTER_CLASH_SUBSCRIPTION_PROXY || "").trim();
+  if (explicit) routes.push(["NINEROUTER_CLASH_SUBSCRIPTION_PROXY", explicit]);
+  const envProxy = (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy || "").trim();
+  if (envProxy && envProxy !== explicit) routes.push(["HTTPS_PROXY", envProxy]);
+  routes.push(["direct", null]);
+
+  const errors = [];
+  for (const [name, route] of routes) {
     try {
       return await attempt(route);
     } catch (error) {
-      lastError = error;
+      const cause = error?.cause?.message || error?.cause?.code || "";
+      errors.push(`${name}: ${error?.message || String(error)}${cause ? ` (${cause})` : ""}`);
     }
   }
-  throw lastError || new Error("fetch failed");
+  throw new Error(`subscription fetch failed [${errors.join(" | ") || "no route"}]`);
 }
 
 async function ensureBinary() {
