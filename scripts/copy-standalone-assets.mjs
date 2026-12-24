@@ -30,23 +30,25 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
     console.log(`[standalone-assets] Copied public assets to ${publicDestination}`);
   }
 
-  // The OpenCode free-lane sidecar is spawned by path from cwd; standalone tracing
-  // never picks it up (it is not imported). Same copy the Dockerfile does by hand.
-  const scriptsSource = resolve(projectRoot, "scripts");
-  const scriptsDestination = resolve(standaloneDir, "scripts");
-  if (existsSync(scriptsSource)) {
-    cpSync(scriptsSource, scriptsDestination, { recursive: true, force: true });
-    console.log(`[standalone-assets] Copied scripts/ to ${scriptsDestination}`);
+  // OpenCode free-lane sidecar is spawned by path from cwd (not traced). Copy only it.
+  // ponytail: keeps sidecar + appConfig.cjs resolver; skips test/build scripts. Upgrade: trace entry.
+  for (const rel of ["scripts/opencode-free-bridge", "scripts/opencode-transport.mjs", "scripts/appConfig.cjs"]) {
+    const src = resolve(projectRoot, rel);
+    const dst = resolve(standaloneDir, rel);
+    if (existsSync(src)) {
+      cpSync(src, dst, { recursive: true, force: true });
+      console.log(`[standalone-assets] Copied ${rel}`);
+    }
   }
 
-  // serverExternalPackages keeps undici real, but dynamic import("undici") in
-  // open-sse/utils/proxyFetch.js is invisible to file tracing. Copy it once
-  // here instead of forcing ./node_modules/undici/**/* into every route's trace.
-  const undiciSource = resolve(projectRoot, "node_modules", "undici");
-  const undiciDestination = resolve(standaloneDir, "node_modules", "undici");
-  if (existsSync(undiciSource)) {
-    cpSync(undiciSource, undiciDestination, { recursive: true, force: true });
-    console.log(`[standalone-assets] Copied undici to ${undiciDestination}`);
+  // undici is external + dynamically imported; trace may miss it. Copy only if missing.
+  const undiciDst = resolve(standaloneDir, "node_modules", "undici");
+  if (!existsSync(undiciDst)) {
+    const undiciSrc = resolve(projectRoot, "node_modules", "undici");
+    if (existsSync(undiciSrc)) {
+      cpSync(undiciSrc, undiciDst, { recursive: true, force: true });
+      console.log(`[standalone-assets] Copied undici (missing from trace)`);
+    }
   }
 
   // Without it beside server.js the standalone build serves requests unsanitized.
