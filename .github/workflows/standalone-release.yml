@@ -77,11 +77,25 @@ jobs:
           set -euo pipefail
           mkdir -p .next/standalone/node_modules .next/standalone/src
           for pkg in wreq-js playwright-core node-forge node-machine-id sql.js next undici; do
-            if [ -d "node_modules/$pkg" ]; then
-              cp -R "node_modules/$pkg" ".next/standalone/node_modules/"
-            fi
+            [ -d "node_modules/$pkg" ] && cp -R "node_modules/$pkg" ".next/standalone/node_modules/"
           done
+          # runtime-spawned by path (not bundled): MITM server
           if [ -d src/mitm ]; then cp -R src/mitm .next/standalone/src/; fi
+
+          # ponytail: strip non-runtime payload from release artifact. Upgrade: trace these entries.
+          # keep deepseek-pow-worker.mjs (spawned by cwd path); drop rest of open-sse source tree.
+          find .next/standalone/open-sse -type f ! -path '*/deepseek-pow-worker.mjs' -delete 2>/dev/null || true
+          find .next/standalone/open-sse -type d -empty -delete 2>/dev/null || true
+          rm -rf .next/standalone/tests .next/standalone/cli .next/standalone/docs                  .next/standalone/gitbook .next/standalone/images .next/standalone/skills                  .next/standalone/.git .next/standalone/.next/cache
+          # sql.js ships many variants; runtime uses sql-wasm.js + sql-wasm.wasm only.
+          if [ -f .next/standalone/node_modules/sql.js/dist/sql-wasm.js ]; then
+            find .next/standalone/node_modules/sql.js/dist -type f ! -name 'sql-wasm.js' ! -name 'sql-wasm.wasm' -delete
+          fi
+          # sidecar: tests/docs not needed at runtime
+          rm -rf .next/standalone/scripts/opencode-free-bridge/test                  .next/standalone/scripts/opencode-free-bridge/.github
+          rm -f .next/standalone/scripts/opencode-free-bridge/README.md                 .next/standalone/scripts/opencode-free-bridge/CHANGELOG.md                 .next/standalone/scripts/opencode-free-bridge/THIRD_PARTY_NOTICES.md                 .next/standalone/scripts/opencode-free-bridge/tunnel-doctor.sh                 .next/standalone/scripts/opencode-free-bridge/docker-compose.yaml                 .next/standalone/scripts/opencode-free-bridge/Dockerfile
+          find .next/standalone -name '*.map' -type f -delete
+          rm -f .next/standalone/package-lock.json                 .next/standalone/*.log .next/standalone/dev.*.log                 .next/standalone/chatglm-* .next/standalone/xmm-*                 .next/standalone/qwen* .next/standalone/analyze-*.mjs                 .next/standalone/test-*.mjs .next/standalone/fix_cf*.js
 
       - name: Package artifact
         env:
@@ -89,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           ASSET="9router-standalone-${TAG}.tar.gz"
-          tar -czf "$ASSET" -C .next/standalone .
+          tar --exclude='._*' -czf "$ASSET" -C .next/standalone .
           sha256sum "$ASSET" > "${ASSET}.sha256"
 
       - name: Create and push tag
