@@ -144,7 +144,10 @@ export function buildClashConfig({ subscriptions, secret, mixedPort, controllerP
     lines.push("proxy-providers:");
     for (const [rawName, url] of entries) {
       const name = sanitizeName(rawName);
-      lines.push(`  ${name}:`);
+      // mihomo requires proxy-providers to be a list of maps, each with a
+      // required `name:` field; a mapping form fails to parse and the core
+      // exits before the external controller binds.
+      lines.push(`  - name: ${name}`);
       lines.push(`    type: http`);
       lines.push(`    url: ${url}`);
       lines.push(`    interval: 3600`);
