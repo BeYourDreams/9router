@@ -160,8 +160,12 @@ export async function POST(request, { params }) {
       const subscriptions = Object.fromEntries(
         pools.filter((p) => p.type === "clash" && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
       );
+      const settings = await (await import("@/lib/localDb")).getSettings();
+      const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
       await ensureClashCore(subscriptions);
-      const nodes = await fetchClashNodeList();
+      let nodes = await fetchClashNodeList();
+      // Only nodes under latency ceiling are usable.
+      nodes = nodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
       const alive = nodes.filter((n) => n.alive).length;
       const now = new Date().toISOString();
       await updateProxyPool(id, {
@@ -178,6 +182,27 @@ export async function POST(request, { params }) {
         nodeCount: nodes.length,
         aliveCount: alive,
         fastestMs: nodes.find((n) => n.alive)?.delay ?? null,
+        testedAt: now,
+      });
+    }
+
+    // JSON proxy list: fetch+parse+test all proxies and create/update pools.
+    if (proxyPool.type === "json") {
+      const { refreshProxyList } = await import("@/lib/proxyListFetcher");
+      const result = await refreshProxyList();
+      const now = new Date().toISOString();
+      await updateProxyPool(id, {
+        lastTestedAt: now,
+        testStatus: "active",
+        lastError: null,
+      });
+      return NextResponse.json({
+        ok: true,
+        status: 200,
+        elapsedMs: 0,
+        via: "json",
+        created: result?.created || 0,
+        active: result?.active || 0,
         testedAt: now,
       });
     }

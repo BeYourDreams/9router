@@ -48,6 +48,15 @@ const DEFAULT_SETTINGS = {
   observabilityBatchSize: 20,
   observabilityFlushIntervalMs: 5000,
   observabilityMaxJsonSize: 5,
+  // Proxy pool scheduled fetching (hours)
+  clashRefreshIntervalHours: 1,
+  clashTestIntervalHours: 0.5,
+  proxyListRefreshIntervalHours: 6,
+  proxyMaxLatencyMs: 3000,
+  proxyListUrls: [
+    "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json",
+    "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.json",
+  ],
   outboundProxyEnabled: false,
   outboundProxyUrl: "",
   outboundNoProxy: "",
