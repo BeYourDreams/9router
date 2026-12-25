@@ -40,6 +40,11 @@ const PROVIDER_DIR = path.join(BIN_DIR, "providers");
 const BIN_NAME = process.platform === "win32" ? "mihomo.exe" : "mihomo";
 const BIN_PATH = path.join(BIN_DIR, BIN_NAME);
 const LEGACY_BIN_PATH = process.platform === "win32" ? path.join(BIN_DIR, "mihomo") : null;
+// Bundled binary shipped with the app (offline-capable Windows release): prefer it
+// over downloading from GitHub, which is blocked in many environments.
+const EMBEDDED_BIN_PATH = process.platform === "win32"
+  ? path.resolve(process.cwd(), "assets", "bin", "mihomo-windows-amd64.exe")
+  : null;
 const PID_FILE = path.join(BIN_DIR, "core.pid");
 const PROVIDER_REFRESH_MS = 30 * 60 * 1000;
 
@@ -166,6 +171,13 @@ async function ensureBinary() {
   if (LEGACY_BIN_PATH && fs.existsSync(LEGACY_BIN_PATH)) {
     try {
       fs.renameSync(LEGACY_BIN_PATH, BIN_PATH);
+      return BIN_PATH;
+    } catch { /* fall through to bundled binary */ }
+  }
+  // Prefer the binary shipped with the release when present (no network required).
+  if (EMBEDDED_BIN_PATH && fs.existsSync(EMBEDDED_BIN_PATH)) {
+    try {
+      fs.copyFileSync(EMBEDDED_BIN_PATH, BIN_PATH);
       return BIN_PATH;
     } catch { /* fall through to download */ }
   }

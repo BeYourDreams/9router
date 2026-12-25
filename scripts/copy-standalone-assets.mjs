@@ -41,6 +41,15 @@ export function copyStandaloneAssets({ projectRoot = process.cwd(), distDir = pr
     }
   }
 
+  // Bundled mihomo core (spawned by absolute path, not traced by Next).
+  // Keep it in the standalone tree so packaged/self-updating releases work offline.
+  const mihomoSrc = resolve(projectRoot, "assets", "bin");
+  const mihomoDst = resolve(standaloneDir, "assets", "bin");
+  if (existsSync(mihomoSrc)) {
+    cpSync(mihomoSrc, mihomoDst, { recursive: true, force: true });
+    console.log(`[standalone-assets] Copied assets/bin to ${mihomoDst}`);
+  }
+
   // undici is external + dynamically imported; trace may miss it. Copy only if missing.
   const undiciDst = resolve(standaloneDir, "node_modules", "undici");
   if (!existsSync(undiciDst)) {

@@ -91,6 +91,10 @@ jobs:
           if [ -f .next/standalone/node_modules/sql.js/dist/sql-wasm.js ]; then
             find .next/standalone/node_modules/sql.js/dist -type f ! -name 'sql-wasm.js' ! -name 'sql-wasm.wasm' -delete
           fi
+          # bundled mihomo core: Next tracing does not follow spawn() by absolute path.
+          # Keep it in the standalone artifact so packaged/self-updating releases work offline.
+          if [ -d assets/bin ]; then cp -R assets/bin .next/standalone/assets/bin; fi
+
           # sidecar: tests/docs not needed at runtime
           rm -rf .next/standalone/scripts/opencode-free-bridge/test                  .next/standalone/scripts/opencode-free-bridge/.github
           rm -f .next/standalone/scripts/opencode-free-bridge/README.md                 .next/standalone/scripts/opencode-free-bridge/CHANGELOG.md                 .next/standalone/scripts/opencode-free-bridge/THIRD_PARTY_NOTICES.md                 .next/standalone/scripts/opencode-free-bridge/tunnel-doctor.sh                 .next/standalone/scripts/opencode-free-bridge/docker-compose.yaml                 .next/standalone/scripts/opencode-free-bridge/Dockerfile
