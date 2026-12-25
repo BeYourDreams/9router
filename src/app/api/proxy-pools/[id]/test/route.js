@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getProxyPoolById, getProxyPools, updateProxyPool } from "@/models";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { isClashSubscriptionPool } from "@/lib/clashScheduler";
 
 // Where a relay probe sends its traffic. Override with PROXY_RELAY_TEST_URL
 // (or a `testUrl` in the POST body). Default is a lightweight, globally
@@ -44,6 +45,13 @@ function normalizeProxyUrl(raw) {
   const s = typeof raw === "string" ? raw.trim() : "";
   if (!s) return "";
   try { new URL(s); return s; } catch { return `http://${s}`; }
+}
+
+// A batch proxy-list URL is a JSON list or plain-text subscription. Both are
+// handled by the proxy-list fetcher and shown as address + latency in the UI.
+function isBatchProxyListUrl(url) {
+  const s = String(url || "").trim();
+  return /\.(?:json|txt|yaml|yml)(?:\?|#|$)/i.test(s) || /free-proxy-list|proxylist|proxy-list/i.test(s);
 }
 
 async function relayFallbackProxyUrls(excludePoolId) {
@@ -154,13 +162,13 @@ export async function POST(request, { params }) {
 
     // Clash subscription: test every node through the managed core and store
     // the latency-sorted list the egress failover walks.
-    if (proxyPool.type === "clash") {
+    if (isClashSubscriptionPool(proxyPool)) {
       const { ensureClashCore, fetchClashNodeList } = await import("@/lib/network/clashCore");
       const now = new Date().toISOString();
       try {
         const pools = await getProxyPools({ isActive: true });
         const subscriptions = Object.fromEntries(
-          pools.filter((p) => p.type === "clash" && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
+          pools.filter((p) => isClashSubscriptionPool(p) && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
         );
         const settings = await (await import("@/lib/localDb")).getSettings();
         const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
@@ -205,23 +213,42 @@ export async function POST(request, { params }) {
     }
 
     // JSON proxy list: fetch+parse+test all proxies and create/update pools.
-    if (proxyPool.type === "json") {
-      const { refreshProxyList } = await import("@/lib/proxyListFetcher");
-      const result = await refreshProxyList();
+    if (proxyPool.type === "json" || isBatchProxyListUrl(proxyPool.proxyUrl)) {
+      const { fetchAndParseProxies, testProxyLatency } = await import("@/lib/proxyListFetcher");
+      const { getSettings } = await import("@/lib/localDb");
       const now = new Date().toISOString();
+      const settings = await getSettings();
+      const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
+      const list = await fetchAndParseProxies(proxyPool.proxyUrl);
+      // Cap the probe to the first 50 entries: a public free list can carry
+      // thousands of dead addresses and would otherwise wedge the test button
+      // for minutes while holding the event loop busy.
+      const targets = list.slice(0, 50);
+      const proxies = [];
+      for (let i = 0; i < targets.length; i += 10) {
+        const batch = targets.slice(i, i + 10);
+        const results = await Promise.all(batch.map(async (p) => {
+          const { ok, latencyMs } = await testProxyLatency(p.proxyUrl, Math.min(maxMs, 3000));
+          return { proxyUrl: p.proxyUrl, name: p.name, latencyMs, ok };
+        }));
+        proxies.push(...results);
+      }
+      const active = proxies.filter((p) => p.ok).length;
       await updateProxyPool(id, {
         lastTestedAt: now,
-        testStatus: "active",
-        lastError: null,
+        testStatus: active > 0 ? "active" : "error",
+        lastError: active > 0 ? null : "No reachable proxy in list",
       });
       return NextResponse.json({
-        ok: true,
+        ok: active > 0,
         status: 200,
         elapsedMs: 0,
         via: "json",
-        created: result?.created || 0,
-        active: result?.active || 0,
+        created: 0,
+        active,
         testedAt: now,
+        subscriptions: Object.fromEntries(proxies.map((p) => [p.proxyUrl, p.latencyMs ?? null])),
+        proxies,
       });
     }
 

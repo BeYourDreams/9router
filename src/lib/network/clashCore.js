@@ -217,7 +217,7 @@ function isOurCore(pid) {
   }
 }
 
-function killStaleCore() {
+async function killStaleCore() {
   try {
     const pid = Number(fs.readFileSync(PID_FILE, "utf8").trim());
     if (Number.isFinite(pid) && pid > 0 && isOurCore(pid)) {
@@ -226,7 +226,7 @@ function killStaleCore() {
       } else {
         process.kill(pid, "SIGKILL");
       }
-      execFileSync(process.platform === "win32" ? "cmd" : "sh", process.platform === "win32" ? ["/c", "timeout /t 1 /nobreak >nul"] : ["-c", "sleep 1"], { windowsHide: true });
+      await new Promise((r) => setTimeout(r, 1000));
     }
   } catch { /* no pid file / not running */ }
   try { fs.rmSync(PID_FILE, { force: true }); } catch { /* ignore */ }

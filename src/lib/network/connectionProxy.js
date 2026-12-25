@@ -31,9 +31,9 @@ export async function filterUsableProxyPoolIds(pools) {
   const out = [];
   for (const pool of pools || []) {
     if (!pool?.id || !normalizeString(pool.proxyUrl)) continue;
-    if (pool.type === "json") continue; // config source, not a direct egress
+    if (pool.type === "subscription" || pool.type === "json") continue; // config source, not a direct egress
     if (Number.isFinite(pool.latencyMs) && pool.latencyMs >= maxMs) continue;
-    if (pool.type === "clash") {
+    if (pool.type === "clash" || pool.type === "subscription") {
       const { getClashEgressConfig } = await import("@/lib/network/clashCore");
       if (!getClashEgressConfig(pool).tunnelUrl) continue;
     }
@@ -86,9 +86,9 @@ export function proxyConfigFromPool(proxyPool) {
   if (!proxyPool || proxyPool.isActive !== true) return null;
   // Clash pools egress through the core tunnel resolved in
   // resolveConnectionProxyConfig; their proxyUrl is a subscription, not a proxy.
-  if (proxyPool.type === "clash") return null;
+  if (proxyPool.type === "clash" || proxyPool.type === "subscription") return null;
   // JSON pools are a subscription list source, not a usable proxy endpoint.
-  if (proxyPool.type === "json") return null;
+  if (proxyPool.type === "subscription" || proxyPool.type === "json") return null;
 
   const proxyUrl = normalizeString(proxyPool.proxyUrl);
   if (!proxyUrl) return null;

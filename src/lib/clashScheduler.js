@@ -9,6 +9,15 @@ const DEFAULT_REFRESH_HOURS = 1;
 const DEFAULT_TEST_HOURS = 0.5;
 const DEFAULT_MAX_LATENCY_MS = 3000;
 const REQUEST_TIMEOUT_MS = 20000;
+const SUBSCRIPTION_TYPES = new Set(["clash", "subscription"]);
+
+// globalThis: a refresh/test triggered by boot, timer, manual test and create
+// must never overlap into multiple core restarts or node-delay probes.
+const g = (globalThis.__9rClashScheduler ??= { refreshRunning: false, testRunning: false });
+
+export function isClashSubscriptionPool(pool) {
+  return SUBSCRIPTION_TYPES.has(pool?.type);
+}
 
 function hoursToMs(hours, fallbackHours) {
   const n = Number(hours);
@@ -23,7 +32,7 @@ function maxLatencyMs(settings) {
 
 async function activeClashPools() {
   const pools = await getProxyPools({ isActive: true });
-  return pools.filter((pool) => pool.type === "clash");
+  return pools.filter(isClashSubscriptionPool);
 }
 
 function subscriptionsOf(pools) {
@@ -35,6 +44,9 @@ function subscriptionsOf(pools) {
 }
 
 export async function refreshClashSubscriptions() {
+  if (g.refreshRunning) return;
+  g.refreshRunning = true;
+  try {
   const pools = await activeClashPools();
   if (pools.length === 0) return;
   try {
@@ -56,9 +68,15 @@ export async function refreshClashSubscriptions() {
       await updateProxyPool(pool.id, { lastSyncError: error?.message || String(error) });
     }
   }
+  } finally {
+    g.refreshRunning = false;
+  }
 }
 
 export async function testClashNodes() {
+  if (g.testRunning) return;
+  g.testRunning = true;
+  try {
   const pools = await activeClashPools();
   if (pools.length === 0) return;
   const settings = await getSettings();
@@ -94,6 +112,9 @@ export async function testClashNodes() {
       testStatus: alive > 0 ? "active" : "error",
       lastError: alive > 0 ? null : "No reachable Clash node",
     });
+  }
+  } finally {
+    g.testRunning = false;
   }
 }
 

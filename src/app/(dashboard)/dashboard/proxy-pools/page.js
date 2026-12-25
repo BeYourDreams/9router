@@ -11,6 +11,18 @@ function getStatusVariant(status) {
   return "default";
 }
 
+function isBatchAddressPool(pool) {
+  const t = pool?.type;
+  if (t === "clash" || t === "subscription" || t === "json") return true;
+  const url = String(pool?.proxyUrl || "").trim();
+  return /\.(?:json|txt|yaml|yml)(?:\?|#|$)/i.test(url) || /free-proxy-list|proxylist|proxy-list/i.test(url);
+}
+
+function formatLatency(value) {
+  if (!Number.isFinite(value)) return "timeout";
+  return `${Math.round(value)}ms`;
+}
+
 function formatDateTime(value) {
   if (!value) return "Never";
   const date = new Date(value);
@@ -51,6 +63,7 @@ export default function ProxyPoolsPage() {
   const [deploying, setDeploying] = useState(false);
   const [testingId, setTestingId] = useState(null);
   const [expandedNodesId, setExpandedNodesId] = useState(null);
+  const [batchResults, setBatchResults] = useState({});
   const [selectedPoolIds, setSelectedIds] = useState([]);
   const [statusFilter, setStatusFilter] = useState("all");
   const [healthChecking, setHealthChecking] = useState(false);
@@ -209,6 +222,10 @@ export default function ProxyPoolsPage() {
       if (!res.ok) {
         notify.error(data.error || "Failed to test proxy");
         return;
+      }
+
+      if (data.via === "json" && Array.isArray(data.proxies)) {
+        setBatchResults((prev) => ({ ...prev, [proxyPoolId]: data.proxies }));
       }
 
       if (Array.isArray(data.nodes)) {
@@ -858,38 +875,58 @@ export default function ProxyPoolsPage() {
                     {pool.type === "netlify" && (
                       <Badge variant="default" size="sm">netlify relay</Badge>
                     )}
-                    {pool.type === "clash" && (
+                    {pool.type === "clash" || pool.type === "subscription" ? (
                       <Badge variant="default" size="sm">clash subscription</Badge>
+                    ) : null}
+                    {pool.type !== "clash" && pool.type !== "subscription" && isBatchAddressPool(pool) && (
+                      <Badge variant="default" size="sm">proxy list</Badge>
                     )}
                     <Badge variant="default" size="sm">
                       {pool.boundConnectionCount || 0} bound
                     </Badge>
                   </div>
                   <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
-                  {pool.type === "clash" && Array.isArray(pool.nodes) && pool.nodes.length > 0 && (
-                    <div className="mt-1">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedNodesId((cur) => cur === pool.id ? null : pool.id)}
-                        className="text-xs text-primary hover:underline"
-                        title="Show node latencies"
-                      >
-                        {pool.nodes.filter((n) => n.alive).length}/{pool.nodes.length} nodes alive
-                        {pool.nodes.find((n) => n.alive) ? ` · fastest ${pool.nodes.find((n) => n.alive).delay}ms` : ""}
-                        {" · "}{expandedNodesId === pool.id ? "hide" : "show"}
-                      </button>
-                      {expandedNodesId === pool.id && (
-                        <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
-                          {pool.nodes.map((n, idx) => (
-                            <div key={`${n.name}-${idx}`} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
-                              <span className="truncate text-text-main">{n.name}</span>
-                              <span className={n.alive ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
-                                {n.alive ? `${n.delay}ms` : "timeout"}
-                              </span>
-                            </div>
-                          ))}
+                  {isBatchAddressPool(pool) && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedNodesId((cur) => cur === pool.id ? null : pool.id)}
+                      className="text-xs text-primary hover:underline mt-1"
+                      title="Show fetched proxy addresses and latencies"
+                    >
+                      {pool.type === "clash" || pool.type === "subscription"
+                        ? (Array.isArray(pool.nodes) && pool.nodes.length > 0
+                          ? `${pool.nodes.filter((n) => n.alive).length}/${pool.nodes.length} nodes alive` +
+                            (pool.nodes.find((n) => n.alive) ? ` · fastest ${pool.nodes.find((n) => n.alive).delay}ms` : "")
+                          : "Subscription addresses (no nodes yet)")
+                        : (Array.isArray(batchResults[pool.id]) && batchResults[pool.id].length > 0
+                          ? `${batchResults[pool.id].filter((p) => p.ok).length}/${batchResults[pool.id].length} proxies alive` +
+                            (batchResults[pool.id].find((p) => p.ok) ? ` · fastest ${formatLatency(batchResults[pool.id].find((p) => p.ok).latencyMs)}` : "")
+                          : "Proxy list addresses (test to load)")}
+                      {" · "}{expandedNodesId === pool.id ? "hide" : "show"}
+                    </button>
+                  )}
+                  {expandedNodesId === pool.id && (pool.type === "clash" || pool.type === "subscription") && Array.isArray(pool.nodes) && pool.nodes.length > 0 && (
+                    <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
+                      {pool.nodes.map((n, idx) => (
+                        <div key={`${n.name}-${idx}`} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
+                          <span className="truncate text-text-main">{n.name}</span>
+                          <span className={n.alive ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
+                            {n.alive ? `${n.delay}ms` : "timeout"}
+                          </span>
                         </div>
-                      )}
+                      ))}
+                    </div>
+                  )}
+                  {expandedNodesId === pool.id && !["clash", "subscription"].includes(pool.type) && Array.isArray(batchResults[pool.id]) && (
+                    <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
+                      {batchResults[pool.id].map((p, idx) => (
+                        <div key={`${p.proxyUrl}-${idx}`} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
+                          <span className="truncate text-text-main" title={p.proxyUrl}>{p.proxyUrl}</span>
+                          <span className={p.ok ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
+                            {formatLatency(p.latencyMs)}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   )}
                   {pool.noProxy ? (
@@ -1229,11 +1266,11 @@ export default function ProxyPoolsPage() {
             >
               <option value="http">HTTP / SOCKS proxy</option>
               <option value="clash">Clash subscription (YAML)</option>
-              <option value="json">Proxy list JSON (auto fetch)</option>
+              <option value="json">Proxy list JSON / TXT (auto fetch)</option>
             </select>
           </div>
           <Input
-            label={formData.type === "clash" ? "Subscription URL" : formData.type === "json" ? "JSON List URL" : "Proxy URL"}
+            label={formData.type === "clash" || formData.type === "subscription" ? "Subscription URL" : formData.type === "json" ? "Proxy List URL (JSON / TXT)" : "Proxy URL"}
             value={formData.proxyUrl}
             onChange={(e) => setFormData((prev) => ({ ...prev, proxyUrl: e.target.value }))}
             placeholder={formData.type === "clash" ? "https://example.com/api/v1/client/subscribe?token=..." : formData.type === "json" ? "https://cdn.jsdelivr.net/gh/.../data.json" : "http://127.0.0.1:7897"}
