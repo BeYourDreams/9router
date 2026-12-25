@@ -1,5 +1,5 @@
 // Snapshot of the chat models published by CodeBuddy's product-config endpoint
-// (copilot.tencent.com/v3/config, fetched 2026-12-16). The gateway's
+// (copilot.tencent.com/v3/config, fetched 2026-12-25). The gateway's
 // maxInputTokens/maxOutputTokens/supportsImages/reasoning fields are the
 // source of truth for capabilities and picker levels; the live service in
 // open-sse/services/codebuddyModels.js refreshes this metadata at runtime and
@@ -66,12 +66,112 @@ export const CODEBUDDY_MODELS_SNAPSHOT = [
     }
   },
   {
+    "id": "hy4.1-flash",
+    "name": "Hy4.1 flash",
+    "maxInputTokens": 960000,
+    "maxOutputTokens": 64000,
+    "supportsImages": true,
+    "supportsReasoning": true,
+    "supportsToolCall": true,
+    "onlyReasoning": true,
+    "reasoning": {
+      "canDisableThinking": false,
+      "defaultEffort": "high",
+      "summary": "auto",
+      "supportedEfforts": [
+        "high"
+      ]
+    }
+  },
+  {
+    "id": "hy4.1-flash-paid",
+    "name": "Hy4.1 flash",
+    "maxInputTokens": 960000,
+    "maxOutputTokens": 64000,
+    "supportsImages": true,
+    "supportsReasoning": true,
+    "supportsToolCall": true,
+    "onlyReasoning": true,
+    "reasoning": {
+      "canDisableThinking": false,
+      "defaultEffort": "high",
+      "summary": "auto",
+      "supportedEfforts": [
+        "high"
+      ]
+    }
+  },
+  {
     "id": "minimax-m4",
     "name": "MiniMax-M4",
     "aliases": [
       "minimax-m2.7",
       "minimax-m2.7-ioa"
     ],
+    "maxInputTokens": 1000000,
+    "maxOutputTokens": 128000,
+    "supportsImages": true,
+    "supportsReasoning": true,
+    "supportsToolCall": true,
+    "onlyReasoning": true,
+    "reasoning": {
+      "canDisableThinking": false,
+      "defaultEffort": "high",
+      "summary": "auto",
+      "supportedEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    }
+  },
+  {
+    "id": "qwen4-max",
+    "name": "Qwen4-Max",
+    "maxInputTokens": 1000000,
+    "maxOutputTokens": 128000,
+    "supportsImages": true,
+    "supportsReasoning": true,
+    "supportsToolCall": true,
+    "onlyReasoning": true,
+    "reasoning": {
+      "canDisableThinking": false,
+      "defaultEffort": "high",
+      "summary": "auto",
+      "supportedEfforts": [
+        "low",
+        "high",
+        "xhigh"
+      ]
+    }
+  },
+  {
+    "id": "minimax-m4-highspeed",
+    "name": "MiniMax-M4-Highspeed",
+    "maxInputTokens": 1000000,
+    "maxOutputTokens": 128000,
+    "supportsImages": true,
+    "supportsReasoning": true,
+    "supportsToolCall": true,
+    "onlyReasoning": true,
+    "reasoning": {
+      "canDisableThinking": false,
+      "defaultEffort": "high",
+      "summary": "auto",
+      "supportedEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    }
+  },
+  {
+    "id": "kimi-k3.2-flash",
+    "name": "Kimi-K3.2-Flash",
     "maxInputTokens": 1000000,
     "maxOutputTokens": 128000,
     "supportsImages": true,

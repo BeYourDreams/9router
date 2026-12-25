@@ -4,7 +4,7 @@ import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.j
 import { getThinkingLevels } from "../../open-sse/providers/thinkingLevels.js";
 import { getProviderModels } from "../../open-sse/config/providerModels.js";
 
-// Snapshot of copilot.tencent.com/v3/config (2026-12-16). The static table is
+// Snapshot of copilot.tencent.com/v3/config (2026-12-25). The static table is
 // the fallback when the live product-config refresh has not run or is down; it
 // must match the server's maxInputTokens/maxOutputTokens/supportsImages and
 // reasoning.canDisableThinking/supportedEfforts values.
@@ -13,6 +13,11 @@ const MODELS = [
   ["minimax-m3.1-flash", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 128000, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "medium", "high", "xhigh", "max"]],
   ["hy4", { vision: true, reasoning: true, contextWindow: 960000, maxOutput: 64000, thinkingFormat: "openai", thinkingCanDisable: false }, ["high"]],
   ["hy4-flash", { vision: true, reasoning: true, contextWindow: 960000, maxOutput: 64000, thinkingFormat: "openai", thinkingCanDisable: false }, ["high"]],
+  ["hy4.1-flash", { vision: true, reasoning: true, contextWindow: 960000, maxOutput: 64000, thinkingFormat: "openai", thinkingCanDisable: false }, ["high"]],
+  ["hy4.1-flash-paid", { vision: true, reasoning: true, contextWindow: 960000, maxOutput: 64000, thinkingFormat: "openai", thinkingCanDisable: false }, ["high"]],
+  ["qwen4-max", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 128000, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "high", "xhigh"]],
+  ["minimax-m4-highspeed", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 128000, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "medium", "high", "xhigh", "max"]],
+  ["kimi-k3.2-flash", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 128000, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "medium", "high", "xhigh", "max"]],
   ["glm-5.4", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 32768, thinkingFormat: "openai", thinkingCanDisable: true }, ["low", "high", "max"]],
   ["glm-5.3", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 64000, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "high", "max"]],
   ["glm-5.3-flash", { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 131072, thinkingFormat: "openai", thinkingCanDisable: false }, ["low", "high", "max"]],
@@ -73,7 +78,7 @@ describe("CodeBuddy static model capability snapshot", () => {
 
   it("publishes the current CodeBuddy chat catalog, not the stale subset", () => {
     const ids = getProviderModels("cbcn").map((model) => model.id);
-    for (const id of ["minimax-m4", "minimax-m3.1-flash", "glm-5.4", "kimi-k3.1-pro", "step-5", "space-bunny"]) {
+    for (const id of ["minimax-m4", "minimax-m3.1-flash", "glm-5.4", "kimi-k3.1-pro", "step-5", "space-bunny", "hy4.1-flash", "hy4.1-flash-paid", "qwen4-max", "minimax-m4-highspeed", "kimi-k3.2-flash"]) {
       expect(ids).toContain(id);
     }
     // Legacy published ids stay selectable, while product-config entries the
