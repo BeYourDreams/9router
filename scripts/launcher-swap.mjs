@@ -32,7 +32,7 @@ async function waitForExit(pid) {
   // Windows: signal 0 is not reliable here, so the session owner is stopped explicitly.
   // This is the launcher that started this updater (process.ppid), never another instance.
   if (Number.isInteger(pid) && pid > 0) {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/F'], { windowsHide: true });
+    if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true });
     else try { process.kill(pid, 'SIGKILL'); } catch {}
   }
   await sleep(200);
