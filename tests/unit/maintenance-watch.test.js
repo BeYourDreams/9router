@@ -31,7 +31,7 @@ describe("provider watch: first sight", () => {
 });
 
 describe("provider watch: pinning multiple new models", () => {
-  it("seats every new model at the top and writes each combo once", async () => {
+  it("appends every new model to the bottom of every combo and writes each combo once", async () => {
     state.custom = [{ providerAlias: "cl", id: "seen" }]; state.enabled = []; state.updated = [];
     state.combos = [{ id: "c1", name: "combo", models: ["cl/seen", "openai/gpt-5"] }];
     const result = await applyNewProviderModels({
@@ -42,14 +42,14 @@ describe("provider watch: pinning multiple new models", () => {
     });
     expect(result.added).toEqual(["fresh-1", "fresh-2"]);
     expect(state.updated).toHaveLength(1);
-    expect(state.updated[0].models.slice(0, 2)).toEqual(["cl/fresh-2", "cl/fresh-1"]);
-    expect(state.updated[0].models).toContain("cl/seen");
-    expect(state.updated[0].models).toContain("openai/gpt-5");
+    expect(state.updated[0].models).toEqual(["cl/seen", "openai/gpt-5", "cl/fresh-1", "cl/fresh-2"]);
   });
 
-  it("leaves combos of other providers alone", () => {
+  it("appends to combos of every provider, including ones that do not route that provider yet", () => {
     const combos = [{ id: "c1", name: "other", models: ["openai/gpt-5"] }];
-    expect(pinNewModelToCombos(combos, "cl", "fresh")).toEqual([]);
+    expect(pinNewModelToCombos(combos, "cl", "fresh")).toEqual([
+      { id: "c1", name: "other", models: ["openai/gpt-5", "cl/fresh"] },
+    ]);
   });
 });
 

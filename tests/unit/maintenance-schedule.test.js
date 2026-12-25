@@ -42,18 +42,19 @@ describe("scheduled maintenance: new-model handling", () => {
     expect(diffNewModelIds(["a", "b", "c"], ["a", "b"])).toEqual([]);
   });
 
-  it("pins a new model on top of every combo already routing that provider", () => {
+  it("appends a new model to the bottom of every combo, skipping duplicates", () => {
     const combos = [
       { id: "1", name: "mixed", models: ["ocfv2/iceman-free", "openai/gpt-5"] },
       { id: "2", name: "other", models: ["openai/gpt-5"] },
       { id: "3", name: "already", models: ["ocfv2/beam-free", "openai/gpt-5"] },
     ];
     const changed = pinNewModelToCombos(combos, "ocfv2", "beam-free");
-    // Combo 3 already seats it; combo 2 routes another provider entirely.
-    expect(changed.map((c) => c.id)).toEqual(["1"]);
-    expect(changed[0].models[0]).toBe("ocfv2/beam-free");
+    // Combo 3 already has it; combos 1 and 2 get it appended at the bottom.
+    expect(changed.map((c) => c.id)).toEqual(["1", "2"]);
+    expect(changed[0].models).toEqual(["ocfv2/iceman-free", "openai/gpt-5", "ocfv2/beam-free"]);
+    expect(changed[1].models).toEqual(["openai/gpt-5", "ocfv2/beam-free"]);
     // The input is not mutated.
-    expect(combos[0].models[0]).toBe("ocfv2/iceman-free");
+    expect(combos[0].models).toEqual(["ocfv2/iceman-free", "openai/gpt-5"]);
   });
 });
 

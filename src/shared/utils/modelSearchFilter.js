@@ -108,6 +108,23 @@ export function parseSearchQuery(rawQuery) {
  * @param {ReturnType<typeof parseSearchQuery>|string} queryOrParsed
  * @returns {boolean}
  */
+/**
+ * Fuzzy subsequence match: every character of query appears in target in order
+ * (e.g. "gpt4o" matches "gpt-4o", "clson" matches "claude-sonnet").
+ */
+export function fuzzyMatches(query, target) {
+  const needle = String(query || "").toLowerCase().trim();
+  const hay = String(target || "").toLowerCase();
+  if (!needle) return true;
+  if (hay.includes(needle)) return true;
+  let j = 0;
+  for (let i = 0; i < hay.length && j < needle.length; i++) {
+    if (hay[i] === needle[j]) j++;
+  }
+  return j === needle.length;
+}
+
+
 export function matchesSearch(target, queryOrParsed) {
   const parsed = typeof queryOrParsed === "string" || !queryOrParsed
     ? parseSearchQuery(queryOrParsed)
@@ -160,10 +177,10 @@ export function matchesSearch(target, queryOrParsed) {
     }
   }
 
-  // Handle Positive Terms: ALL positive terms must match at least one candidate
+  // Handle Positive Terms: substring first, then fuzzy subsequence.
   if (parsed.positiveTerms.length > 0) {
     for (const pos of parsed.positiveTerms) {
-      if (!lowerCandidates.some((c) => c.includes(pos))) {
+      if (!lowerCandidates.some((c) => c.includes(pos) || fuzzyMatches(pos, c))) {
         return false;
       }
     }
