@@ -33,7 +33,13 @@ const CONTROLLER_TIMEOUT_MS = 20000;
 
 const BIN_DIR = path.join(DATA_DIR, "clash");
 const PROVIDER_DIR = path.join(BIN_DIR, "providers");
-const BIN_PATH = path.join(BIN_DIR, process.platform === "win32" ? "mihomo.exe" : "mihomo");
+// Windows must always spawn a .exe: Node's spawn() appends nothing to a path
+// without .exe, so a stale <DATA_DIR>/clash/mihomo (downloaded while DATA_DIR
+// pointed to a Unix-style path) fails with ENOENT even though the PE binary is
+// valid. Keep the canonical name .exe on Windows and repair legacy files.
+const BIN_NAME = process.platform === "win32" ? "mihomo.exe" : "mihomo";
+const BIN_PATH = path.join(BIN_DIR, BIN_NAME);
+const LEGACY_BIN_PATH = process.platform === "win32" ? path.join(BIN_DIR, "mihomo") : null;
 const PID_FILE = path.join(BIN_DIR, "core.pid");
 const PROVIDER_REFRESH_MS = 30 * 60 * 1000;
 
@@ -156,6 +162,13 @@ export async function fetchWithProxyFallback(url, init = {}) {
 async function ensureBinary() {
   if (fs.existsSync(BIN_PATH)) return BIN_PATH;
   await fs.promises.mkdir(BIN_DIR, { recursive: true });
+  // Repair a legacy no-extension Windows binary left by an earlier download.
+  if (LEGACY_BIN_PATH && fs.existsSync(LEGACY_BIN_PATH)) {
+    try {
+      fs.renameSync(LEGACY_BIN_PATH, BIN_PATH);
+      return BIN_PATH;
+    } catch { /* fall through to download */ }
+  }
   const res = await fetchWithProxyFallback(assetUrl());
   if (!res.ok) throw new Error(`mihomo binary download failed: ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
@@ -168,8 +181,8 @@ async function ensureBinary() {
       child.on("error", reject);
       child.on("close", (code) => (code === 0 ? resolve() : reject(new Error("zip extract failed"))));
     });
-    const files = fs.readdirSync(BIN_DIR).filter((f) => f.endsWith(".exe") && f.startsWith("mihomo"));
-    const extracted = files.find((f) => path.join(BIN_DIR, f) !== BIN_PATH);
+    const files = fs.readdirSync(BIN_DIR).filter((f) => /\.exe$/i.test(f) && /^mihomo/i.test(f));
+    const extracted = files.find((f) => path.join(BIN_DIR, f).toLowerCase() !== BIN_PATH.toLowerCase());
     if (!extracted) throw new Error(`no mihomo exe found in ${BIN_DIR}`);
     fs.renameSync(path.join(BIN_DIR, extracted), BIN_PATH);
     try { fs.rmSync(path.join(BIN_DIR, "mihomo.zip"), { force: true }); } catch { /* ignore */ }
