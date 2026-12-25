@@ -3,6 +3,10 @@
 import { PRAGMA_SQL } from "../schema.js";
 
 const CHECKPOINT_INTERVAL_MS = 60 * 1000;
+// PRAGMA wal_checkpoint(TRUNCATE) can block writers while another connection
+// holds a read transaction; busy_timeout alone does not bound the wait. PASSIVE
+// is non-blocking and still keeps the WAL from growing unchecked.
+const CHECKPOINT_PRAGMA = "PRAGMA wal_checkpoint(PASSIVE)";
 
 export async function createNodeSqliteAdapter(filePath) {
   // Suppress "ExperimentalWarning: SQLite is an experimental feature" from node:sqlite.
@@ -34,12 +38,12 @@ export async function createNodeSqliteAdapter(filePath) {
 
   // Periodic WAL checkpoint to keep -wal/-shm small
   const checkpointTimer = setInterval(() => {
-    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {}
+    try { db.exec(CHECKPOINT_PRAGMA); } catch {}
   }, CHECKPOINT_INTERVAL_MS);
   if (typeof checkpointTimer.unref === "function") checkpointTimer.unref();
 
   function gracefulClose() {
-    try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {}
+    try { db.exec(CHECKPOINT_PRAGMA); } catch {}
     try { stmtCache.clear(); } catch {}
     try { db.close(); } catch {}
   }
@@ -74,7 +78,7 @@ export async function createNodeSqliteAdapter(filePath) {
         throw e;
       }
     },
-    checkpoint() { try { db.exec("PRAGMA wal_checkpoint(TRUNCATE)"); } catch {} },
+    checkpoint() { try { db.exec(CHECKPOINT_PRAGMA); } catch {} },
     close() {
       clearInterval(checkpointTimer);
       gracefulClose();

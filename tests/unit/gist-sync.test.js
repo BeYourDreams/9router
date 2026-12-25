@@ -242,9 +242,9 @@ describe("restoreConfigFromGist", () => {
 });
 
 describe("backup encryption", () => {
-  it("round-trips with password and rejects wrong password", () => {
+  it("round-trips with password and rejects wrong password", async () => {
     const plain = JSON.stringify({ a: 1, b: "x" });
-    const enc = mod.__test__.encryptBackup(plain, "pw-1");
+    const enc = await mod.__test__.encryptBackup(plain, "pw-1");
     expect(enc).not.toBe(plain);
     expect(mod.__test__.isEncryptedBackup(enc)).toBe(true);
     expect(mod.__test__.decryptBackup(enc, "pw-1")).toBe(plain);

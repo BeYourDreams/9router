@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
+import { promisify } from "node:util";
+
 import { exportDb, importDb } from "@/lib/db/index.js";
 import { getSettings, updateSettings } from "@/lib/db/repos/settingsRepo.js";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
+
+const scrypt = promisify(crypto.scrypt);
 
 const GIST_API = "https://api.github.com/gists";
 const GIST_DESC = "9Router config backup (auto-sync)";
@@ -100,11 +104,11 @@ async function findReusableGistId(token, filename) {
 
 const ENC_PREFIX = "9r-enc:v1:";
 
-export function encryptBackup(plainText, password) {
+export async function encryptBackup(plainText, password) {
   const pw = String(password || "");
   if (!pw) return plainText;
   const salt = crypto.randomBytes(16);
-  const key = crypto.scryptSync(pw, salt, 32);
+  const key = await scrypt(pw, salt, 32);
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   const ct = Buffer.concat([cipher.update(plainText, "utf8"), cipher.final()]);
@@ -160,7 +164,7 @@ async function syncConfigToGistUnlocked(opts = {}) {
   const filename = settings.gistSyncFilename || "9router-config.json";
   const backupPassword = String(settings.gistSyncPassword || "");
   const payload = await exportDb();
-  const contentStr = encryptBackup(JSON.stringify(sanitizeForGist(payload), null, 2), backupPassword);
+  const contentStr = await encryptBackup(JSON.stringify(sanitizeForGist(payload), null, 2), backupPassword);
 
   let gistId = (settings.gistSyncId || "").trim();
   if (!gistId) {

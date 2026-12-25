@@ -32,7 +32,7 @@ const TICK_MS = 5 * 60 * 1000;       // coarse tick; the interval gates the real
 const DEFAULT_RESET_HOURS = 24;
 const DEFAULT_WATCH_HOURS = 6;
 
-const g = (globalThis.__9rMaintenance ??= { timer: null, running: false });
+const g = (globalThis.__9rMaintenance ??= { timer: null, running: false, runningPromise: null });
 
 const clampHours = (value, fallback) => {
   const n = Number(value);
@@ -263,8 +263,9 @@ export async function runWatchProviders(settings, nowMs = Date.now()) {
 }
 
 async function tick() {
-  if (g.running) return;
+  if (g.running) return g.runningPromise;
   g.running = true;
+  g.runningPromise = (async () => {
   try {
     const settings = await getSettings();
     await runResetCombos(settings);
@@ -274,7 +275,10 @@ async function tick() {
     console.warn("[Maintenance] tick failed:", error?.message || error);
   } finally {
     g.running = false;
+    g.runningPromise = null;
   }
+  })();
+  return g.runningPromise;
 }
 
 export function startMaintenanceScheduler() {

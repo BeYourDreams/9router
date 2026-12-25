@@ -11,6 +11,12 @@ const DEFAULT_REFRESH_HOURS = 6;
 const DEFAULT_MAX_LATENCY_MS = 3000;
 const PROXY_LIST_URLS_KEY = "proxyListUrls";
 const REFRESH_HOURS_KEY = "proxyListRefreshIntervalHours";
+const PROBE_CONCURRENCY = 10;
+
+// globalThis: instrumentation and API routes can load this module under different
+// specifiers; a shared guard prevents overlapping refresh passes from piling up
+// sockets/DB writes and stalling requests.
+const g = (globalThis.__9rProxyList ??= { running: false });
 
 // The two free proxy list JSON sources requested by the user
 export const DEFAULT_PROXY_LIST_URLS = [
@@ -29,17 +35,6 @@ function maxLatencyMs(settings) {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_LATENCY_MS;
 }
 
-async function fetchAndParseList(url) {
-  try {
-    const { fetch } = await import("node:fetch");
-    const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (error) {
-    console.error(`[ProxyListFetcher] Failed to fetch ${url}:`, error?.message || error);
-    return null;
-  }
-}
 
 export function parseProxiesFromJson(jsonData) {
   if (!jsonData || typeof jsonData !== "object") return [];
@@ -51,7 +46,11 @@ export function parseProxiesFromJson(jsonData) {
     const port = p?.port;
     if (!ip || !port) continue;
     const protocols = Array.isArray(p.protocols) ? p.protocols : [];
-    const scheme = protocols.includes("https") || protocols.includes("HTTPS") ? "https" : "http";
+    const declared = String(p.protocol || p.type || "").toLowerCase();
+    const isSocks = protocols.some((x) => /^socks/i.test(String(x))) || /^socks/i.test(declared);
+    if (isSocks) continue;
+    const isHttps = protocols.includes("https") || protocols.includes("HTTPS") || declared === "https";
+    const scheme = isHttps ? "https" : "http";
     proxies.push({
       proxyUrl: `${scheme}://${ip}:${port}`,
       name: p.name || `proxy-${randomUUID().slice(0, 8)}`,
@@ -60,6 +59,53 @@ export function parseProxiesFromJson(jsonData) {
     });
   }
   return proxies;
+}
+
+// JSON list or plain-text proxy subscription (JSON / TXT).
+// Both are batch address sources; the UI shows their fetched pool address + latency.
+export function parseProxyListText(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return [];
+  if (raw.startsWith("{") || raw.startsWith("[")) {
+    try {
+      const parsed = parseProxiesFromJson(JSON.parse(raw));
+      if (parsed.length) return parsed;
+    } catch { /* fall through */ }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const line of raw.split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s || /^#/.test(s)) continue;
+    let proxyUrl = "";
+    let name = "";
+    if (/^(?:http|https):\/\//i.test(s)) {
+      try {
+        const u = new URL(s);
+        proxyUrl = u.href.endsWith("/") && u.pathname === "/" ? u.href.slice(0, -1) : u.href;
+        name = u.host;
+      } catch { continue; }
+    } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(s) || /^\[[0-9a-f:]+\]:\d+$/i.test(s)) {
+      proxyUrl = "http://" + s;
+      name = s;
+    } else if (/^[^\s:/]+:\d+:[^\s:]+:[^\s:]+$/.test(s)) {
+      const [host, port, user, pass] = s.split(":");
+      proxyUrl = `http://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`;
+      name = host + ":" + port;
+    } else {
+      continue;
+    }
+    if (seen.has(proxyUrl)) continue;
+    seen.add(proxyUrl);
+    out.push({ proxyUrl, name, noProxy: "", type: "http" });
+  }
+  return out;
+}
+
+export async function fetchAndParseProxies(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return parseProxyListText(await response.text());
 }
 
 async function ensureProxyListUrlsInSettings() {
@@ -71,7 +117,7 @@ async function ensureProxyListUrlsInSettings() {
   return settings[PROXY_LIST_URLS_KEY];
 }
 
-async function testProxyLatency(proxyUrl, maxMs) {
+export async function testProxyLatency(proxyUrl, maxMs) {
   const result = await testProxyUrl({ proxyUrl, timeoutMs: maxMs });
   return result.ok && Number.isFinite(result.elapsedMs) && result.elapsedMs < maxMs
     ? { ok: true, elapsedMs: result.elapsedMs }
@@ -79,16 +125,23 @@ async function testProxyLatency(proxyUrl, maxMs) {
 }
 
 export async function refreshProxyList() {
+  if (g.running) return { skipped: true, created: 0, active: 0 };
+  g.running = true;
+  try {
   const settings = await getSettings();
   const urls = await ensureProxyListUrlsInSettings();
   const maxMs = maxLatencyMs(settings);
 
   let allProxies = [];
   for (const url of urls) {
-    const jsonData = await fetchAndParseList(url);
-    if (jsonData) allProxies = allProxies.concat(parseProxiesFromJson(jsonData));
+    try {
+      const list = await fetchAndParseProxies(url);
+      if (list?.length) allProxies = allProxies.concat(list);
+    } catch (error) {
+      console.error(`[ProxyListFetcher] Failed to fetch ${url}:`, error?.message || error);
+    }
   }
-  if (allProxies.length === 0) return { created: 0, active: 0 };
+  if (allProxies.length === 0) return { created: 0, active: 0, proxies: [] };
 
   // Deduplicate by proxyUrl
   const seen = new Set();
@@ -97,19 +150,25 @@ export async function refreshProxyList() {
     seen.add(p.proxyUrl);
     return true;
   });
+  const now = new Date().toISOString();
+  const results = { created: 0, active: 0, proxies: [] };
 
   const existingPools = await getProxyPools({});
   const byUrl = new Map(existingPools.map((p) => [p.proxyUrl, p]));
-  const now = new Date().toISOString();
   let created = 0;
 
   // Bound concurrent probes so a large free list does not open thousands of sockets.
-  const concurrency = 10;
+  const concurrency = PROBE_CONCURRENCY;
+  // Cap a scheduled pass to the first 100 unique addresses per source set: a
+  // public free list can contain thousands of dead endpoints, which would hold
+  // the scheduler busy for minutes on every run.
+  const targets = uniqueProxies.slice(0, 100);
   let active = 0;
-  for (let i = 0; i < uniqueProxies.length; i += concurrency) {
-    const batch = uniqueProxies.slice(i, i + concurrency);
+  for (let i = 0; i < targets.length; i += concurrency) {
+    const batch = targets.slice(i, i + concurrency);
     await Promise.all(batch.map(async (proxy) => {
       const { ok, elapsedMs } = await testProxyLatency(proxy.proxyUrl, maxMs);
+      results.proxies.push({ proxyUrl: proxy.proxyUrl, name: proxy.name, latencyMs: elapsedMs, ok });
       const existing = byUrl.get(proxy.proxyUrl);
       if (existing) {
         // Only active candidates within latency ceiling are kept usable.
@@ -139,8 +198,13 @@ export async function refreshProxyList() {
       }
     }));
   }
+  results.created = created;
+  results.active = active;
   console.log(`[ProxyListFetcher] created=${created} active=${active} maxLatency=${maxMs}ms sources=${urls.length}`);
-  return { created, active };
+  return results;
+  } finally {
+    g.running = false;
+  }
 }
 
 export async function configureProxyListScheduler(settings = null) {

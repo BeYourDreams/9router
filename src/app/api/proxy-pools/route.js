@@ -7,7 +7,17 @@ function toBoolean(value) {
   return undefined;
 }
 
-const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify", "clash", "json"];
+// Root and item routes must agree: "subscription" is the legacy alias for a
+// Clash YAML subscription pool, and "json" is a batch proxy-list URL.
+const VALID_PROXY_TYPES = ["http", "vercel", "cloudflare", "deno", "netlify", "clash", "json", "subscription"];
+
+// A batch proxy-list URL is a JSON list or plain-text subscription. Both are
+// handled by the proxy-list fetcher and shown as address + latency in the UI.
+function isBatchProxyListUrl(url) {
+  const s = String(url || "").trim();
+  return /\.(?:json|txt|yaml|yml)(?:\?|#|$)/i.test(s) || /free-proxy-list|proxylist|proxy-list/i.test(s);
+}
+
 
 function normalizeProxyPoolInput(body = {}) {
   const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -15,7 +25,9 @@ function normalizeProxyPoolInput(body = {}) {
   const noProxy = typeof body?.noProxy === "string" ? body.noProxy.trim() : "";
   const isActive = body?.isActive === undefined ? true : body.isActive === true;
   const strictProxy = body?.strictProxy === true;
-  const type = VALID_PROXY_TYPES.includes(body?.type) ? body.type : "http";
+  const rawType = VALID_PROXY_TYPES.includes(body?.type) ? body.type : "http";
+  // One canonical subscription type across core, scheduler and tests.
+  const type = rawType === "subscription" ? "clash" : rawType;
 
   if (!name) {
     return { error: "Name is required" };
@@ -97,7 +109,7 @@ export async function POST(request) {
         .catch(() => {});
     }
     // JSON subscription pools: add the URL to the fetcher list and refresh now.
-    if (proxyPool.type === "json") {
+    if (proxyPool.type === "json" || isBatchProxyListUrl(proxyPool.proxyUrl)) {
       import("@/lib/proxyListFetcher")
         .then(async ({ refreshProxyList }) => {
           const { getSettings, updateSettings } = await import("@/lib/localDb");
