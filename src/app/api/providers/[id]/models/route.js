@@ -8,7 +8,7 @@ import { getProviderCatalog } from "@/lib/modelCatalog/sync";
 /**
  * GET /api/providers/[id]/models - Get models list from provider
  */
-async function listModels({ params }, forceRefresh) {
+async function listModels(request, { params }, forceRefresh) {
   try {
     const { id } = await params;
     const connection = await getProviderConnectionById(id);
@@ -117,9 +117,9 @@ async function listModels({ params }, forceRefresh) {
 }
 
 export function GET(request, context) {
-  return listModels(context, false);
+  return listModels(request, context, false);
 }
 
 export function POST(request, context) {
-  return listModels(context, true);
+  return listModels(request, context, true);
 }

@@ -22,8 +22,8 @@ describe("buildClashConfig", () => {
     expect(config.match(/interval: 1800/g)).toHaveLength(2);
     expect(config).toContain("url: https://sub.example/a?token=1");
     expect(config).toContain("path: ./providers/pool-a.yaml");
-    expect(config).toContain("  - name: pool-a");
-    expect(config).toContain("  - name: pool-b");
+    expect(config).toContain("  pool-a:");
+    expect(config).toContain("  pool-b:");
   });
 
   it("routes everything through the selector group over the providers", () => {
@@ -35,7 +35,7 @@ describe("buildClashConfig", () => {
 
   it("sanitizes provider names", () => {
     const out = buildClashConfig({ subscriptions: { "a b/c": "https://x" }, secret: "s", mixedPort: 1 });
-    expect(out).toContain("  - name: a_b_c");
+    expect(out).toContain("  a_b_c:");
     expect(out).toContain("use: [a_b_c]");
   });
 

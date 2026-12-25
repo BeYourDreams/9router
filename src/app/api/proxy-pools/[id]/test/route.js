@@ -156,34 +156,52 @@ export async function POST(request, { params }) {
     // the latency-sorted list the egress failover walks.
     if (proxyPool.type === "clash") {
       const { ensureClashCore, fetchClashNodeList } = await import("@/lib/network/clashCore");
-      const pools = await getProxyPools({ isActive: true });
-      const subscriptions = Object.fromEntries(
-        pools.filter((p) => p.type === "clash" && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
-      );
-      const settings = await (await import("@/lib/localDb")).getSettings();
-      const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
-      await ensureClashCore(subscriptions);
-      let nodes = await fetchClashNodeList();
-      // Only nodes under latency ceiling are usable.
-      nodes = nodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
-      const alive = nodes.filter((n) => n.alive).length;
       const now = new Date().toISOString();
-      await updateProxyPool(id, {
-        nodes,
-        lastTestedAt: now,
-        testStatus: alive > 0 ? "active" : "error",
-        lastError: alive > 0 ? null : "No reachable Clash node",
-      });
-      return NextResponse.json({
-        ok: alive > 0,
-        status: 200,
-        elapsedMs: 0,
-        via: "clash",
-        nodeCount: nodes.length,
-        aliveCount: alive,
-        fastestMs: nodes.find((n) => n.alive)?.delay ?? null,
-        testedAt: now,
-      });
+      try {
+        const pools = await getProxyPools({ isActive: true });
+        const subscriptions = Object.fromEntries(
+          pools.filter((p) => p.type === "clash" && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
+        );
+        const settings = await (await import("@/lib/localDb")).getSettings();
+        const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
+        await ensureClashCore(subscriptions);
+        let nodes = await fetchClashNodeList();
+        // Only nodes under latency ceiling are usable.
+        nodes = nodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
+        const alive = nodes.filter((n) => n.alive).length;
+        await updateProxyPool(id, {
+          nodes,
+          lastTestedAt: now,
+          testStatus: alive > 0 ? "active" : "error",
+          lastError: alive > 0 ? null : "No reachable Clash node",
+        });
+        return NextResponse.json({
+          ok: alive > 0,
+          status: 200,
+          elapsedMs: 0,
+          via: "clash",
+          nodeCount: nodes.length,
+          aliveCount: alive,
+          fastestMs: nodes.find((n) => n.alive)?.delay ?? null,
+          nodes,
+          testedAt: now,
+        });
+      } catch (err) {
+        const message = err?.message || String(err);
+        await updateProxyPool(id, {
+          lastTestedAt: now,
+          testStatus: "error",
+          lastError: message,
+        });
+        return NextResponse.json({
+          ok: false,
+          status: 500,
+          elapsedMs: 0,
+          via: "clash",
+          error: message,
+          testedAt: now,
+        }, { status: 200 });
+      }
     }
 
     // JSON proxy list: fetch+parse+test all proxies and create/update pools.

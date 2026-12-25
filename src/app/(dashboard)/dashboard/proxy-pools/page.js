@@ -50,6 +50,7 @@ export default function ProxyPoolsPage() {
   const [importing, setImporting] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [testingId, setTestingId] = useState(null);
+  const [expandedNodesId, setExpandedNodesId] = useState(null);
   const [selectedPoolIds, setSelectedIds] = useState([]);
   const [statusFilter, setStatusFilter] = useState("all");
   const [healthChecking, setHealthChecking] = useState(false);
@@ -210,8 +211,24 @@ export default function ProxyPoolsPage() {
         return;
       }
 
-      await fetchProxyPools();
-      notify.success(data.ok ? "Proxy test passed" : "Proxy test failed");
+      if (Array.isArray(data.nodes)) {
+        setProxyPools((prev) => prev.map((p) => p.id === proxyPoolId ? {
+          ...p,
+          nodes: data.nodes,
+          lastTestedAt: data.testedAt || p.lastTestedAt,
+          testStatus: data.ok ? "active" : "error",
+          lastError: data.error || null,
+        } : p));
+      } else {
+        await fetchProxyPools();
+      }
+
+      if (data.via === "clash") {
+        const summary = `Clash: ${data.aliveCount ?? 0}/${data.nodeCount ?? 0} alive` + (data.fastestMs ? `, fastest ${data.fastestMs}ms` : "");
+        data.ok ? notify.success(summary) : notify.error(data.error || summary);
+      } else {
+        notify.success(data.ok ? "Proxy test passed" : (data.error || "Proxy test failed"));
+      }
     } catch (error) {
       console.log("Error testing proxy pool:", error);
       notify.error("Failed to test proxy");
@@ -850,10 +867,30 @@ export default function ProxyPoolsPage() {
                   </div>
                   <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
                   {pool.type === "clash" && Array.isArray(pool.nodes) && pool.nodes.length > 0 && (
-                    <p className="text-xs text-text-muted truncate">
-                      {pool.nodes.filter((n) => n.alive).length}/{pool.nodes.length} nodes alive
-                      {pool.nodes.find((n) => n.alive) ? ` · fastest ${pool.nodes.find((n) => n.alive).delay}ms` : ""}
-                    </p>
+                    <div className="mt-1">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedNodesId((cur) => cur === pool.id ? null : pool.id)}
+                        className="text-xs text-primary hover:underline"
+                        title="Show node latencies"
+                      >
+                        {pool.nodes.filter((n) => n.alive).length}/{pool.nodes.length} nodes alive
+                        {pool.nodes.find((n) => n.alive) ? ` · fastest ${pool.nodes.find((n) => n.alive).delay}ms` : ""}
+                        {" · "}{expandedNodesId === pool.id ? "hide" : "show"}
+                      </button>
+                      {expandedNodesId === pool.id && (
+                        <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
+                          {pool.nodes.map((n, idx) => (
+                            <div key={`${n.name}-${idx}`} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
+                              <span className="truncate text-text-main">{n.name}</span>
+                              <span className={n.alive ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
+                                {n.alive ? `${n.delay}ms` : "timeout"}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {pool.noProxy ? (
                     <p className="text-xs text-text-muted truncate">No proxy: {pool.noProxy}</p>
