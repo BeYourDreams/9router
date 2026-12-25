@@ -91,10 +91,6 @@ jobs:
           if [ -f .next/standalone/node_modules/sql.js/dist/sql-wasm.js ]; then
             find .next/standalone/node_modules/sql.js/dist -type f ! -name 'sql-wasm.js' ! -name 'sql-wasm.wasm' -delete
           fi
-          # bundled mihomo core: Next tracing does not follow spawn() by absolute path.
-          # Keep it in the standalone artifact so packaged/self-updating releases work offline.
-          if [ -d assets/bin ]; then cp -R assets/bin .next/standalone/assets/bin; fi
-
           # sidecar: tests/docs not needed at runtime
           rm -rf .next/standalone/scripts/opencode-free-bridge/test                  .next/standalone/scripts/opencode-free-bridge/.github
           rm -f .next/standalone/scripts/opencode-free-bridge/README.md                 .next/standalone/scripts/opencode-free-bridge/CHANGELOG.md                 .next/standalone/scripts/opencode-free-bridge/THIRD_PARTY_NOTICES.md                 .next/standalone/scripts/opencode-free-bridge/tunnel-doctor.sh                 .next/standalone/scripts/opencode-free-bridge/docker-compose.yaml                 .next/standalone/scripts/opencode-free-bridge/Dockerfile
@@ -109,6 +105,12 @@ jobs:
           ASSET="9router-standalone-${TAG}.tar.gz"
           tar --exclude='._*' -czf "$ASSET" -C .next/standalone .
           sha256sum "$ASSET" > "${ASSET}.sha256"
+          # mihomo core is published as its own release asset (not tracked in git).
+          # The app downloads it into DATA_DIR/clash on demand with mirror fallbacks.
+          if [ -f "assets/bin/mihomo-windows-amd64.exe" ]; then
+            cp "assets/bin/mihomo-windows-amd64.exe" "mihomo-windows-amd64.exe"
+            sha256sum "mihomo-windows-amd64.exe" > "mihomo-windows-amd64.exe.sha256"
+          fi
 
       - name: Create and push tag
         if: github.event_name == 'push'
@@ -128,6 +130,9 @@ jobs:
         run: |
           set -euo pipefail
           ASSETS=(9router-standalone-*.tar.gz 9router-standalone-*.tar.gz.sha256)
+          if [ -f "mihomo-windows-amd64.exe" ]; then
+            ASSETS+=(mihomo-windows-amd64.exe mihomo-windows-amd64.exe.sha256)
+          fi
           NOTES="$(node scripts/release-notes.mjs "$TAG")"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes "$NOTES"

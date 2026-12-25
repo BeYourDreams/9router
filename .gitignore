@@ -134,3 +134,7 @@ tools/.capture-profiles/
 
 # Serena (LSP agent) local state
 /.serena/
+
+# Bundled/downloaded runtime binaries (published as GitHub release assets)
+assets/bin/*
+!assets/bin/.gitkeep

@@ -40,12 +40,17 @@ const PROVIDER_DIR = path.join(BIN_DIR, "providers");
 const BIN_NAME = process.platform === "win32" ? "mihomo.exe" : "mihomo";
 const BIN_PATH = path.join(BIN_DIR, BIN_NAME);
 const LEGACY_BIN_PATH = process.platform === "win32" ? path.join(BIN_DIR, "mihomo") : null;
-// Bundled binary shipped with the app (offline-capable Windows release): prefer it
-// over downloading from GitHub, which is blocked in many environments.
-const EMBEDDED_BIN_PATH = process.platform === "win32"
-  ? path.resolve(process.cwd(), "assets", "bin", "mihomo-windows-amd64.exe")
-  : null;
 const PID_FILE = path.join(BIN_DIR, "core.pid");
+// Optional local override / release asset staged beside the app. The usual path
+// is downloading the published mihomo-windows-amd64.exe release asset into
+// <DATA_DIR>/clash/mihomo.exe (see ensureBinary + fetchReleaseAsset).
+const RELEASE_ASSET_NAME = "mihomo-windows-amd64.exe";
+const MIHOMO_ASSET_BASES = [
+  "https://gh-proxy.com/https://github.com/",
+  "https://ghproxy.net/https://github.com/",
+  "https://github.com/",
+];
+const RELEASE_REPO = process.env.NINEROUTER_MIHOMO_REPO || "BeYourDreams/9router";
 const PROVIDER_REFRESH_MS = 30 * 60 * 1000;
 
 let coreState = null; // { mixedPort }
@@ -164,6 +169,44 @@ export async function fetchWithProxyFallback(url, init = {}) {
   throw new Error(`subscription fetch failed [${errors.join(" | ") || "no route"}]`);
 }
 
+// Mirrors-first GitHub release asset fetch for the mihomo core. Keeps the 59MB
+// binary out of git history and the standalone tarball, while still working where
+// github.com is blocked. Try the latest 9router release first (mirrors + direct),
+// then fall back to pinned historical release tags that carry the asset.
+const MIHOMO_FALLBACK_TAGS = ["v0.6.5.22", "v0.6.5.21", "v0.6.5.20"];
+async function fetchReleaseAsset(name) {
+  const apiUrls = [
+    "https://gh-proxy.com/https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest",
+    "https://ghproxy.net/https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest",
+    "https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest",
+  ];
+  let latestTag = "";
+  for (const apiUrl of apiUrls) {
+    try {
+      const r = await undiciFetch(apiUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "9router" } });
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.assets) && d.assets.some((a) => a.name === name)) { latestTag = d.tag_name; break; }
+      }
+    } catch { /* next mirror */ }
+  }
+  const tags = [...(latestTag ? [latestTag] : []), ...MIHOMO_FALLBACK_TAGS];
+  const errors = [];
+  for (const tag of tags) {
+    for (const base of MIHOMO_ASSET_BASES) {
+      try {
+        const url = base + RELEASE_REPO + "/releases/download/" + encodeURIComponent(tag) + "/" + encodeURIComponent(name);
+        const res = await undiciFetch(url, { signal: AbortSignal.timeout(60000) });
+        if (res.ok) return Buffer.from(await res.arrayBuffer());
+        errors.push(`${tag}@${new URL(base).host}: HTTP ${res.status}`);
+      } catch (error) {
+        errors.push(`${tag}@${new URL(base).host}: ${error?.message || String(error)}`);
+      }
+    }
+  }
+  throw new Error(`mihomo release asset download failed [${errors.slice(0, 3).join(" | ")}]`);
+}
+
 async function ensureBinary() {
   if (fs.existsSync(BIN_PATH)) return BIN_PATH;
   await fs.promises.mkdir(BIN_DIR, { recursive: true });
@@ -172,37 +215,28 @@ async function ensureBinary() {
     try {
       fs.renameSync(LEGACY_BIN_PATH, BIN_PATH);
       return BIN_PATH;
-    } catch { /* fall through to bundled binary */ }
+    } catch { /* fall through to release asset download */ }
   }
-  // Prefer the binary shipped with the release when present (no network required).
-  if (EMBEDDED_BIN_PATH && fs.existsSync(EMBEDDED_BIN_PATH)) {
+  // Optional local release-asset stage (e.g. manually placed next to the app).
+  const staged = path.resolve(process.cwd(), "assets", "bin", RELEASE_ASSET_NAME);
+  if (process.platform === "win32" && fs.existsSync(staged)) {
     try {
-      fs.copyFileSync(EMBEDDED_BIN_PATH, BIN_PATH);
+      fs.copyFileSync(staged, BIN_PATH);
       return BIN_PATH;
-    } catch { /* fall through to download */ }
+    } catch { /* fall through to release asset download */ }
   }
+  if (process.platform === "win32") {
+    // Primary: our own GitHub release asset (mirrors-first, no zip extraction).
+    const buf = await fetchReleaseAsset(RELEASE_ASSET_NAME);
+    await fs.promises.writeFile(BIN_PATH, buf);
+    return BIN_PATH;
+  }
+  // Non-Windows: upstream mihomo release .gz (with proxy/env/direct fallbacks).
   const res = await fetchWithProxyFallback(assetUrl());
   if (!res.ok) throw new Error(`mihomo binary download failed: ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (process.platform === "win32") {
-    const tmp = path.join(BIN_DIR, "mihomo.zip"); // Expand-Archive requires the .zip extension
-    await fs.promises.writeFile(tmp, buf);
-    await new Promise((resolve, reject) => {
-      const child = spawn("powershell", ["-NoProfile", "-Command",
-        `Expand-Archive -Path ${JSON.stringify(tmp)} -DestinationPath ${JSON.stringify(BIN_DIR)} -Force`], { shell: process.platform === "win32" });
-      child.on("error", reject);
-      child.on("close", (code) => (code === 0 ? resolve() : reject(new Error("zip extract failed"))));
-    });
-    const files = fs.readdirSync(BIN_DIR).filter((f) => /\.exe$/i.test(f) && /^mihomo/i.test(f));
-    const extracted = files.find((f) => path.join(BIN_DIR, f).toLowerCase() !== BIN_PATH.toLowerCase());
-    if (!extracted) throw new Error(`no mihomo exe found in ${BIN_DIR}`);
-    fs.renameSync(path.join(BIN_DIR, extracted), BIN_PATH);
-    try { fs.rmSync(path.join(BIN_DIR, "mihomo.zip"), { force: true }); } catch { /* ignore */ }
-  } else {
-    const out = gunzipSync(buf);
-    await fs.promises.writeFile(BIN_PATH, out);
-    fs.chmodSync(BIN_PATH, 0o755);
-  }
+  const out = gunzipSync(Buffer.from(await res.arrayBuffer()));
+  await fs.promises.writeFile(BIN_PATH, out);
+  fs.chmodSync(BIN_PATH, 0o755);
   return BIN_PATH;
 }
 
