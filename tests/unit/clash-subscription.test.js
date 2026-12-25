@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildClashConfig, createClashNodeAdvance, CLASH_GROUP_NAME } from "../../src/lib/network/clashCore.js";
+import { buildClashConfig, createClashNodeAdvance, extractClashProxiesYaml, CLASH_GROUP_NAME } from "../../src/lib/network/clashCore.js";
 
 describe("buildClashConfig", () => {
   const config = buildClashConfig({
@@ -15,15 +15,47 @@ describe("buildClashConfig", () => {
     expect(config).toContain("secret: s3cret");
   });
 
-  it("declares one provider per subscription with hourly refresh and 30-min health checks", () => {
+  it("declares one provider per subscription with 30-min refresh and health checks", () => {
     const providers = config.match(/proxy-providers:/g) || [];
     expect(providers).toHaveLength(1);
-    expect(config.match(/interval: 3600/g)).toHaveLength(2);
-    expect(config.match(/interval: 1800/g)).toHaveLength(2);
+    expect(config.match(/interval: 30/g)).toHaveLength(4);
     expect(config).toContain("url: https://sub.example/a?token=1");
     expect(config).toContain("path: ./providers/pool-a.yaml");
     expect(config).toContain("  pool-a:");
     expect(config).toContain("  pool-b:");
+  });
+
+  it("emits file providers when Node persists subscriptions locally", () => {
+    const fileConfig = buildClashConfig({
+      subscriptions: { "pool-a": { url: "https://sub.example/a", file: true } },
+      secret: "s3cret",
+      mixedPort: 7899,
+    });
+    expect(fileConfig).toContain("type: file");
+    expect(fileConfig).toContain("path: ./providers/pool-a.yaml");
+    expect(fileConfig).not.toContain("url: https://sub.example/a");
+    expect(fileConfig).toContain("interval: 30");
+  });
+
+  it("extracts only the proxy list from a Clash subscription", () => {
+    const yaml = [
+      "mixed-port: 7890",
+      "proxies:",
+      "- name: node-a",
+      "  type: socks5",
+      "  server: 1.2.3.4",
+      "  port: 1080",
+      "proxy-groups:",
+      "  - name: PROXY",
+      "    type: select",
+      "rules:",
+      "  - MATCH,PROXY",
+    ].join("\n");
+    const out = extractClashProxiesYaml(yaml);
+    expect(out).toContain("- name: node-a");
+    expect(out).toContain("  port: 1080");
+    expect(out).not.toContain("proxy-groups:");
+    expect(out).not.toContain("rules:");
   });
 
   it("routes everything through the selector group over the providers", () => {

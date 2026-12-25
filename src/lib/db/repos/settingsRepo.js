@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS = {
   observabilityFlushIntervalMs: 5000,
   observabilityMaxJsonSize: 5,
   // Proxy pool scheduled fetching (hours)
-  clashRefreshIntervalHours: 1,
+  clashRefreshIntervalHours: 0.5,
   clashTestIntervalHours: 0.5,
   proxyListRefreshIntervalHours: 6,
   proxyMaxLatencyMs: 3000,
