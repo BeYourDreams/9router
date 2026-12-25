@@ -54,6 +54,7 @@ describe("buildClashConfig", () => {
     const out = extractClashProxiesYaml(yaml);
     expect(out).toContain("- name: node-a");
     expect(out).toContain("  port: 1080");
+    expect(out.startsWith("proxies:\n")).toBe(true);
     expect(out).not.toContain("proxy-groups:");
     expect(out).not.toContain("rules:");
   });
