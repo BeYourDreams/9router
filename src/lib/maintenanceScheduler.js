@@ -7,7 +7,7 @@
 //      (open-sse/services/combo.js keeps no day scoping of its own any more).
 //   2. watchProviders: every N hours re-read the selected providers' live
 //      catalogues, register any new model as a custom model (which enables it) and
-//      seat it at the top of every combo that already routes that provider.
+//      append it to the bottom of every combo (and enable it globally).
 //
 // Settings live in one blob:
 //   maintenanceSchedule: {
@@ -70,18 +70,17 @@ export function isDue(lastRunAt, intervalHours, nowMs = Date.now()) {
 }
 
 /**
- * Seat a newly discovered model at the top of every combo that already routes a
- * sibling from the same provider: the combo keeps its provider mix but tries the
- * fresh model first. Pure, so the scheduler and its test share one rule.
+ * Append a newly discovered model to the bottom of every combo. Existing picks
+ * keep their priority order; the fresh model is enabled and available as a
+ * fallback. Pure, so the scheduler and its tests share one rule.
  */
 export function pinNewModelToCombos(combos, providerPrefix, modelId) {
   const seat = providerPrefix + "/" + modelId;
   const changed = [];
   for (const combo of combos || []) {
     const models = Array.isArray(combo.models) ? combo.models : [];
-    const belongs = models.some((m) => typeof m === "string" && m.startsWith(providerPrefix + "/"));
-    if (!belongs || models.includes(seat)) continue;
-    changed.push({ ...combo, models: [seat, ...models] });
+    if (models.includes(seat)) continue;
+    changed.push({ ...combo, models: [...models, seat] });
   }
   return changed;
 }

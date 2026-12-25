@@ -111,6 +111,7 @@ export default function ModelSelectModal({
   modelAliases = {},
   kindFilter = null,
   capFilter = null,
+  providerFilter = null,
   addedModelValues = [],
   closeOnSelect = true,
   allowProviderWildcard = false,
@@ -159,6 +160,7 @@ export default function ModelSelectModal({
 
   const { getCaps } = useModelCaps();
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedProviders, setSelectedProviders] = useState([]);
   const [combos, setCombos] = useState([]);
   const [providerNodes, setProviderNodes] = useState([]);
   const [customModels, setCustomModels] = useState([]);
@@ -536,10 +538,10 @@ export default function ModelSelectModal({
 
   // Filter combos by search query (and hide combos when kindFilter is set — combos are LLM-only by design)
   const filteredCombos = useMemo(() => {
-    if (kindFilter || capFilter) return [];
+    if (kindFilter || capFilter || allowedProviderIds) return [];
     if (parsedQuery.isEmpty) return combos;
     return combos.filter(c => matchesSearch(c.name, parsedQuery));
-  }, [combos, parsedQuery, kindFilter, capFilter]);
+  }, [combos, parsedQuery, kindFilter, capFilter, allowedProviderIds]);
 
   // Sort models alphabetically, with added models floated to top
   const sortModels = (models) => {
@@ -548,10 +550,33 @@ export default function ModelSelectModal({
     return [...added, ...rest];
   };
 
-  // Filter models by search query (supports substring, regex, and negation !token / -token)
+  // Provider quick-pick options (only providers currently present in the picker).
+  const providerOptions = useMemo(() => {
+    return Object.entries(groupedModels).map(([id, group]) => ({
+      id,
+      name: group.name || id,
+      alias: group.alias || id,
+      color: group.color,
+    }));
+  }, [groupedModels]);
+
+  // Picker-level provider filter (independent of the search string).
+  const allowedProviderIds = useMemo(() => {
+    const ids = Array.isArray(providerFilter) && providerFilter.length > 0
+      ? providerFilter
+      : selectedProviders;
+    return ids.length > 0 ? new Set(ids) : null;
+  }, [providerFilter, selectedProviders]);
+
+  const toggleProviderFilter = (id) => {
+    setSelectedProviders((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+  };
+
+  // Filter models by search query (supports substring, fuzzy, regex, and negation !token / -token)
   const filteredGroups = useMemo(() => {
     const filtered = {};
     Object.entries(groupedModels).forEach(([providerId, group]) => {
+      if (allowedProviderIds && !allowedProviderIds.has(providerId) && !allowedProviderIds.has(group.alias)) return;
       let models = group.models;
       // Filter by input-modality capability (vision/pdf/audioInput/videoInput).
       if (capFilter) {
@@ -587,7 +612,7 @@ export default function ModelSelectModal({
     });
 
     return filtered;
-  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard]);
+  }, [groupedModels, parsedQuery, addedModelValues, allowProviderWildcard, allowedProviderIds]);
 
   // Visible models available for batch actions (excluding placeholders)
   const visibleModels = useMemo(() => {
@@ -726,6 +751,32 @@ export default function ModelSelectModal({
 
       {/* Search & batch actions */}
       <div className="mb-3 space-y-2">
+        {providerOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-text-muted shrink-0">{translate("Provider")}:</span>
+            <button
+              type="button"
+              onClick={() => setSelectedProviders([])}
+              className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${selectedProviders.length === 0 ? "bg-brand-500/10 text-primary border-brand-500/40" : "bg-surface border-border text-text-muted hover:text-text-main"}`}
+            >
+              {translate("All")}
+            </button>
+            {providerOptions.map((p) => {
+              const on = selectedProviders.includes(p.id);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => toggleProviderFilter(p.id)}
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${on ? "bg-brand-500/10 text-primary border-brand-500/40" : "bg-surface border-border text-text-muted hover:text-primary hover:border-brand-500/40"}`}
+                >
+                  {on && <span className="material-symbols-outlined leading-none text-[10px] mr-0.5">check</span>}
+                  {p.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="relative">
           <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted text-[16px]">
             search
@@ -1024,6 +1075,7 @@ ModelSelectModal.propTypes = {
   size: PropTypes.string,
   modelAliases: PropTypes.object,
   kindFilter: PropTypes.string,
+  providerFilter: PropTypes.arrayOf(PropTypes.string),
   addedModelValues: PropTypes.arrayOf(PropTypes.string),
   closeOnSelect: PropTypes.bool,
   allowProviderWildcard: PropTypes.bool,

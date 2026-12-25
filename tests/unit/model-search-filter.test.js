@@ -91,6 +91,14 @@ describe("modelSearchFilter utility", () => {
       expect(matchesSearch(gpt4, "!embed")).toBe(true);
     });
 
+    it("supports fuzzy subsequence matching for positive terms", () => {
+      const gpt4o = sampleModels[0];
+      const sonnet = sampleModels[2];
+      expect(matchesSearch(gpt4o, "gpt4o")).toBe(true);
+      expect(matchesSearch(sonnet, "clsn")).toBe(true);
+      expect(matchesSearch(gpt4o, "clsn")).toBe(false);
+    });
+
     it("matches using regular expressions", () => {
       const sonnet = sampleModels[2];
       const haiku = sampleModels[3];
