@@ -12,6 +12,7 @@ vi.mock("@/lib/localDb", () => ({
   getCustomModels: async () => [],
   addCustomModel: async () => {},
   enableModels: async () => {},
+  disableModels: async () => {},
   getProviderConnections: async () => [],
 }));
 vi.mock("open-sse/services/combo.js", () => ({ resetComboRotation: () => {} }));
@@ -25,7 +26,7 @@ vi.mock("@/app/api/providers/suggested-models/route.js", () => ({
 const { runWatchProviders } = await import("@/lib/maintenanceScheduler.js");
 
 describe("provider watch: no-auth free providers", () => {
-  it("records a baseline from the public catalogue without a connection row", async () => {
+  it("records models from public catalogue without a connection row (first sight)", async () => {
     state.written = [];
     state.settings = {
       maintenanceSchedule: {

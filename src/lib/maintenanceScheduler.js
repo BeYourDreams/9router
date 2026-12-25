@@ -18,10 +18,13 @@
 // lastRunAt makes the interval survive restarts, lastSeen keeps a model from being
 // re-announced after the upstream catalogue drops it for a while.
 
-import { getSettings, updateSettings, getCombos, updateCombo, getCustomModels, addCustomModel, enableModels, getProviderConnections } from "@/lib/localDb";
+import { getSettings, updateSettings, getCombos, updateCombo, getCustomModels, addCustomModel, enableModels, disableModels, getProviderConnections } from "@/lib/localDb";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, FREE_PROVIDERS, getProviderAlias } from "@/shared/constants/providers.js";
+import { isFreeModelId } from "@/shared/utils/freeModelIds";
+
+const OPENCODE_FREE_LANES = new Set(["opencode", "opencode-free-v2", "opencode-zen"]);
 
 export const MAINTENANCE_SETTINGS_KEY = "maintenanceSchedule";
 export const HOUR_MS = 60 * 60 * 1000;
@@ -92,6 +95,27 @@ export function diffNewModelIds(previousIds, currentIds) {
   return (Array.isArray(currentIds) ? currentIds : []).filter((id) => id && !seen.has(id));
 }
 
+/**
+ * Model ids that were seen before but are gone from the current catalogue: the
+ * upstream rotated them away, so they are dead picks. OnlyFree narrows to the
+ * free tier (the rotating lanes); a first sight (no previous list) never removes.
+ */
+export function diffVanishedModelIds(previousIds, currentIds, { onlyFree = false } = {}) {
+  if (!Array.isArray(previousIds) || previousIds.length === 0) return [];
+  const live = new Set((Array.isArray(currentIds) ? currentIds : []).filter(Boolean));
+  return previousIds.filter((id) => id && !live.has(id) && (!onlyFree || isFreeModelId(id)));
+}
+
+/** Persist the combos whose model list actually changed. */
+async function writeChangedCombos(before, after) {
+  for (const combo of after) {
+    const prev = before.find((c) => c.id === combo.id);
+    if (!prev) continue;
+    const same = prev.models.length === combo.models.length && prev.models.every((m, i) => m === combo.models[i]);
+    if (!same) await updateCombo(combo.id, { models: combo.models });
+  }
+}
+
 /** Run the combo-reset half. Returns true when it ran. */
 export async function runResetCombos(settings, nowMs = Date.now()) {
   const cfg = readMaintenanceSchedule(settings).resetCombos;
@@ -113,11 +137,28 @@ export async function runResetCombos(settings, nowMs = Date.now()) {
  */
 export async function applyNewProviderModels({ providerId, liveIds, lastSeen = {}, combos = [] }) {
   const alias = getProviderAlias(providerId);
-  // First sight of a provider only records the catalogue: treating the whole
-  // existing list as "new" would import and pin hundreds of models at once.
-// removed: diffNewModelIds handles non-array previousIds
   const fresh = diffNewModelIds(lastSeen[providerId], liveIds);
-  if (fresh.length === 0) return { added: [], pinned: [] };
+
+  // OpenCode free lanes rotate: a model that disappeared from the live catalog is
+  // no longer usable. Auto-disable it and strip it from combos to avoid dead picks.
+  const removed = diffVanishedModelIds(lastSeen[providerId], liveIds, {
+    onlyFree: OPENCODE_FREE_LANES.has(providerId),
+  });
+  // Combos are rewritten once per pass: the removal below and the pinning above
+  // both write models, and a second write per combo would drop the first change.
+  let working = combos.map((combo) => ({ ...combo, models: Array.isArray(combo.models) ? [...combo.models] : [] }));
+  if (removed.length > 0) {
+    await disableModels(alias, removed);
+    const targets = new Set(removed.map((id) => alias + "/" + id));
+    for (const combo of working) {
+      combo.models = combo.models.filter((m) => !targets.has(m));
+    }
+  }
+
+  if (fresh.length === 0) {
+    await writeChangedCombos(combos, working);
+    return { added: [], pinned: [], removed };
+  }
 
   const registered = new Set((await getCustomModels()).map((m) => m.providerAlias + "|" + m.id));
   for (const id of fresh) {
@@ -128,19 +169,15 @@ export async function applyNewProviderModels({ providerId, liveIds, lastSeen = {
 
   // Work on a copy and write each combo once: writing from the original
   // snapshot per model would keep only the last pin.
-  let working = combos;
   const pinned = [];
   for (const id of fresh) {
     const changed = pinNewModelToCombos(working, alias, id);
     for (const combo of changed) pinned.push(combo.name + " <- " + alias + "/" + id);
     if (changed.length) working = working.map((c) => changed.find((x) => x.id === c.id) || c);
   }
-  for (const combo of working) {
-    const before = combos.find((c) => c.id === combo.id);
-    if (before && before.models.length !== combo.models.length) await updateCombo(combo.id, { models: combo.models });
-  }
+  await writeChangedCombos(combos, working);
   if (pinned.length) resetComboRotation();
-  return { added: fresh, pinned };
+  return { added: fresh, pinned, removed };
 }
 
 /** Static registry ids per provider, used when the live catalogue is unavailable. */
@@ -204,7 +241,12 @@ export async function runWatchProviders(settings, nowMs = Date.now()) {
       const result = await applyNewProviderModels({ providerId: connection.provider, liveIds, lastSeen, combos });
       lastSeen[connection.provider] = liveIds;
       if (result.baseline) summary.push(connection.provider + ": baseline recorded");
-      else if (result.added.length) summary.push(connection.provider + ": " + result.added.join(", "));
+      else {
+        const parts = [];
+        if (result.added?.length) parts.push("+" + result.added.join(","));
+        if (result.removed?.length) parts.push("-" + result.removed.join(","));
+        if (parts.length) summary.push(connection.provider + ": " + parts.join(" "));
+      }
     } catch (error) {
       console.warn("[Maintenance] provider watch failed for " + connection.provider + ":", error?.message || error);
     }

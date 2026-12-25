@@ -1,5 +1,22 @@
 import { NextResponse } from "next/server";
 import { getDisabledModels, disableModels, enableModels } from "@/lib/disabledModelsDb";
+import { getCombos, updateCombo } from "@/lib/localDb";
+
+async function removeModelsFromCombos(providerAlias, ids) {
+  const targets = new Set((ids || []).filter(Boolean).map((id) => `${providerAlias}/${id}`));
+  if (targets.size === 0) return 0;
+  const combos = await getCombos();
+  let changed = 0;
+  for (const combo of combos) {
+    const models = combo.models || [];
+    const next = models.filter((m) => !targets.has(m));
+    if (next.length !== models.length) {
+      await updateCombo(combo.id, { models: next });
+      changed++;
+    }
+  }
+  return changed;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +42,9 @@ export async function POST(request) {
       return NextResponse.json({ error: "providerAlias and ids[] required" }, { status: 400 });
     }
     await disableModels(providerAlias, ids);
-    return NextResponse.json({ success: true });
+    // A disabled model must not stay in a combo: the combo would keep routing to it.
+    const combosUpdated = await removeModelsFromCombos(providerAlias, ids);
+    return NextResponse.json({ success: true, combosUpdated });
   } catch (error) {
     console.log("Error disabling models:", error);
     return NextResponse.json({ error: "Failed to disable models" }, { status: 500 });

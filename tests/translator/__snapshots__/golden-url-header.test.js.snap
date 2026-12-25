@@ -371,29 +371,42 @@ exports[`GOLDEN buildHeaders (default executor providers) > cerebras → headers
 `;
 
 exports[`GOLDEN buildHeaders (default executor providers) > chatglm-web → headers (apiKey / oauth) 1`] = `
+{
+  "apiKey": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "nonStream": {
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+  "oauth": {
+    "Accept": "text/event-stream",
+    "Authorization": "Bearer <TOK>",
+    "Content-Type": "application/json",
+  },
+}
+`;
 
 exports[`GOLDEN buildHeaders (default executor providers) > chatgpt → headers (apiKey / oauth) 1`] = `
-
 {
   "apiKey": {
     "Accept": "text/event-stream",
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "9Router",
-
   },
   "nonStream": {
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "9Router",
-
   },
   "oauth": {
     "Accept": "text/event-stream",
     "Authorization": "Bearer <TOK>",
     "Content-Type": "application/json",
     "User-Agent": "9Router",
-
   },
 }
 `;
@@ -864,7 +877,6 @@ exports[`GOLDEN buildHeaders (default executor providers) > doubao-web → heade
   },
 }
 `;
-
 
 exports[`GOLDEN buildHeaders (default executor providers) > featherless → headers (apiKey / oauth) 1`] = `
 {
@@ -1780,7 +1792,6 @@ exports[`GOLDEN buildHeaders (default executor providers) > qwen-web → headers
 }
 `;
 
-
 exports[`GOLDEN buildHeaders (default executor providers) > qwencloud → headers (apiKey / oauth) 1`] = `
 {
   "apiKey": {
@@ -2346,12 +2357,13 @@ exports[`GOLDEN buildUrl (default executor providers) > chatglm-web → url (str
 {
   "nonStream": "https://chatglm.cn",
   "stream": "https://chatglm.cn",
+}
+`;
 
 exports[`GOLDEN buildUrl (default executor providers) > chatgpt → url (stream + non-stream) 1`] = `
 {
   "nonStream": "https://api.openai.com/v1/responses",
   "stream": "https://api.openai.com/v1/responses",
-
 }
 `;
 
@@ -2466,7 +2478,6 @@ exports[`GOLDEN buildUrl (default executor providers) > doubao-web → url (stre
   "stream": "https://www.doubao.com/chat/completion",
 }
 `;
-
 
 exports[`GOLDEN buildUrl (default executor providers) > featherless → url (stream + non-stream) 1`] = `
 {
@@ -2768,7 +2779,6 @@ exports[`GOLDEN buildUrl (default executor providers) > qwen-web → url (stream
   "stream": "https://www.qianwen.com",
 }
 `;
-
 
 exports[`GOLDEN buildUrl (default executor providers) > qwencloud → url (stream + non-stream) 1`] = `
 {

@@ -144,10 +144,10 @@ export function buildClashConfig({ subscriptions, secret, mixedPort, controllerP
     lines.push("proxy-providers:");
     for (const [rawName, url] of entries) {
       const name = sanitizeName(rawName);
-      // mihomo requires proxy-providers to be a list of maps, each with a
-      // required `name:` field; a mapping form fails to parse and the core
-      // exits before the external controller binds.
-      lines.push(`  - name: ${name}`);
+      // proxy-providers is a MAP (name -> provider). The list form makes
+      // mihomo 1.19.35 die with "cannot unmarshal !!seq into
+      // map[string]map[string]interface {}" before the controller binds.
+      lines.push(`  ${name}:`);
       lines.push(`    type: http`);
       lines.push(`    url: ${url}`);
       lines.push(`    interval: 3600`);
@@ -167,18 +167,40 @@ export function buildClashConfig({ subscriptions, secret, mixedPort, controllerP
   return lines.join("\n") + "\n";
 }
 
-async function waitForController(port, timeoutMs = CONTROLLER_TIMEOUT_MS) {
+function readCoreLogTail(maxChars = 800) {
+  try {
+    const p = path.join(BIN_DIR, "core.log");
+    if (!fs.existsSync(p)) return "";
+    const s = fs.readFileSync(p, "utf8");
+    return s.slice(-maxChars).trim();
+  } catch { return ""; }
+}
+
+async function waitForController(port, child, timeoutMs = CONTROLLER_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(`http://${CONTROLLER_HOST}:${port}/version`, {
-        headers: { Authorization: `Bearer ${CONTROLLER_SECRET}` },
-      });
-      if (res.ok) return;
-    } catch { /* not up yet */ }
-    await new Promise((r) => setTimeout(r, 500));
+  let exited = null;
+  const onExit = (code, signal) => { exited = { code, signal }; };
+  child?.once?.("exit", onExit);
+  try {
+    while (Date.now() < deadline) {
+      if (exited) {
+        const tail = readCoreLogTail();
+        throw new Error(`mihomo exited before controller ready (code=${exited.code} signal=${exited.signal || ""})${tail ? ` | log: ${tail}` : ""}`);
+      }
+      try {
+        const res = await fetch(`http://${CONTROLLER_HOST}:${port}/version`, {
+          headers: { Authorization: `Bearer ${CONTROLLER_SECRET}` },
+          signal: AbortSignal.timeout(1500),
+        });
+        if (res.ok) return;
+      } catch { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const tail = readCoreLogTail();
+    throw new Error(`mihomo external controller did not become ready on 127.0.0.1:${port}${exited ? ` (exited code=${exited.code})` : ""}${tail ? ` | log: ${tail}` : ""}`);
+  } finally {
+    child?.off?.("exit", onExit);
   }
-  throw new Error("mihomo external controller did not become ready");
 }
 
 // A core left behind by a previous server process still owns port 9090, so a
@@ -215,13 +237,16 @@ async function startCore(subscriptions) {
   killStaleCore();
   const mixedPort = await getFreePort();
   const controllerPortValue = await getFreePort();
+  // avoid rare collision
+  if (controllerPortValue === mixedPort) { /* re-roll */ }
   coreState = { mixedPort, controllerPort: controllerPortValue };
+  await fs.promises.mkdir(path.join(BIN_DIR, "providers"), { recursive: true });
   const configPath = path.join(BIN_DIR, "config.yaml");
   await fs.promises.writeFile(configPath, buildClashConfig({ subscriptions, secret: CONTROLLER_SECRET, mixedPort, controllerPort: controllerPortValue }));
   // File-backed stdio (not a pipe): a pipe owned by this process dies with it,
   // taking the core down; the log file keeps the core alive across restarts.
   const logFd = fs.openSync(path.join(BIN_DIR, "core.log"), "a");
-  const child = spawn(bin, ["-f", configPath], { stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32" });
+  const child = spawn(bin, ["-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32" });
   fs.closeSync(logFd);
   child.on("error", () => {});
   child.on("exit", () => {
@@ -230,9 +255,10 @@ async function startCore(subscriptions) {
   child.unref?.();
   try { fs.writeFileSync(PID_FILE, String(child.pid || "")); } catch { /* ignore */ }
   try {
-    await waitForController(controllerPortValue);
+    await waitForController(controllerPortValue, child);
   } catch (error) {
     coreState = null;
+    try { child.kill(); } catch { /* ignore */ }
     throw error;
   }
   coreState = { mixedPort, controllerPort: controllerPortValue, subscriptions, child };
