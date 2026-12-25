@@ -67,7 +67,9 @@ export function extractClashProxiesYaml(text) {
     else if (out.length) break;
   }
   if (!out.length) return src.trim() + "\n";
-  return out.join("\n") + "\n";
+  // mihomo's "type: file" provider expects a map with a top-level "proxies:" key;
+  // a bare YAML sequence fails with "cannot unmarshal !!seq into provider.ProxySchema".
+  return "proxies:\n" + out.join("\n") + "\n";
 }
 
 // Download one subscription URL and persist it to <DATA_DIR>/clash/providers/<name>.yaml.
@@ -93,7 +95,7 @@ export async function reloadClashProvider(name) {
   const port = coreState?.controllerPort;
   if (!port) return false;
   try {
-    const res = await fetch(`http://${CONTROLLER_HOST}:${port}/providers/proxies/${encodeURIComponent(sanitizeName(name))}`, {
+    const res = await fetch(`http://${CONTROLLER_HOST}:${port}/providers/proxies/${encodeURIComponent(sanitizeName(name))}?force=true`, {
       method: "PUT",
       headers: { Authorization: `Bearer ${CONTROLLER_SECRET}` },
       signal: AbortSignal.timeout(5000),
@@ -183,14 +185,25 @@ function controllerPort() {
   return coreState?.controllerPort || DEFAULT_CONTROLLER_PORT;
 }
 
-function getFreePort() {
+// Reserve N distinct loopback ports simultaneously. Calling getFreePort() twice
+// sequentially can hand back the same ephemeral port (OS reuse after close), which
+// makes mihomo fail to bind mixed-port and external-controller on the same port.
+function getFreePorts(count) {
   return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, "127.0.0.1", () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on("error", reject);
+    const servers = Array.from({ length: count }, () => net.createServer());
+    let settled = false;
+    const finish = (err, ports) => {
+      if (settled) return;
+      settled = true;
+      Promise.all(servers.map((s) => (s.listening ? new Promise((r) => s.close(r)) : Promise.resolve())))
+        .then(() => (err ? reject(err) : resolve(ports)), reject);
+    };
+    for (const srv of servers) {
+      srv.on("error", (err) => finish(err));
+      srv.listen(0, "127.0.0.1", () => {
+        if (servers.every((s) => s.listening)) finish(null, servers.map((s) => s.address().port));
+      });
+    }
   });
 }
 
@@ -252,8 +265,10 @@ async function waitForController(port, child, timeoutMs = CONTROLLER_TIMEOUT_MS)
   let exited = null;
   const onExit = (code, signal) => { exited = { code, signal }; };
   child?.once?.("exit", onExit);
+  if (child?.__spawnError) throw new Error(`mihomo spawn failed: ${child.__spawnError.message}`);
   try {
     while (Date.now() < deadline) {
+      if (child?.__spawnError) throw new Error(`mihomo spawn failed: ${child.__spawnError.message}`);
       if (exited) {
         const tail = readCoreLogTail();
         throw new Error(`mihomo exited before controller ready (code=${exited.code} signal=${exited.signal || ""})${tail ? ` | log: ${tail}` : ""}`);
@@ -306,10 +321,7 @@ async function killStaleCore() {
 async function startCore(subscriptions) {
   const bin = await ensureBinary();
   killStaleCore();
-  const mixedPort = await getFreePort();
-  const controllerPortValue = await getFreePort();
-  // avoid rare collision
-  if (controllerPortValue === mixedPort) { /* re-roll */ }
+  const [mixedPort, controllerPortValue] = await getFreePorts(2);
   coreState = { mixedPort, controllerPort: controllerPortValue };
   await fs.promises.mkdir(PROVIDER_DIR, { recursive: true });
   const configPath = path.join(BIN_DIR, "config.yaml");
@@ -320,9 +332,9 @@ async function startCore(subscriptions) {
   // -d is required: mihomo resolves file provider paths relative to the config
   // directory, and refuses paths outside home/SAFE_PATHS. <DATA_DIR>/clash is
   // our persistent config directory.
-  const child = spawn(bin, ["-d", BIN_DIR, "-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32", env: { ...process.env, HOME: BIN_DIR } });
+  const child = spawn(bin, ["-d", BIN_DIR, "-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32" });
   fs.closeSync(logFd);
-  child.on("error", () => {});
+  child.on("error", (err) => { child.__spawnError = err; });
   child.on("exit", () => {
     if (coreState && coreState.child === child) coreState = null;
   });
