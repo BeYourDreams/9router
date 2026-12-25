@@ -11,7 +11,7 @@ import { spawn, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import net from "node:net";
-import { ProxyAgent, fetch as undiciFetch } from "undici";
+import { Agent, ProxyAgent, fetch as undiciFetch } from "undici";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
 // Windows: Node only trusts its bundled roots, so a corporate/proxy CA in the
@@ -20,9 +20,16 @@ import { DATA_DIR } from "@/lib/dataDir.js";
 // store in once, the same way scripts/update-and-start.mjs does.
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 
+// undici uses its own TLS store (it does not honor setDefaultCACertificates),
+// so pass the merged CA bundle explicitly via Agent/ProxyAgent connect options.
+let SYSTEM_CA = [];
 if (process.platform === "win32" && typeof getCACertificates === "function") {
-  try { setDefaultCACertificates([...getCACertificates("default"), ...getCACertificates("system")]); } catch { /* ignore */ }
+  try {
+    SYSTEM_CA = [...new Set([...getCACertificates("default"), ...getCACertificates("system")])];
+    setDefaultCACertificates(SYSTEM_CA);
+  } catch { /* ignore */ }
 }
+const TLS_CONNECT = SYSTEM_CA.length ? { ca: SYSTEM_CA, timeout: 10000 } : { timeout: 10000 };
 
 export const CLASH_GROUP_NAME = "POOL";
 const CONTROLLER_HOST = "127.0.0.1";
@@ -135,8 +142,8 @@ function assetUrl() {
 export async function fetchWithProxyFallback(url, init = {}) {
   const attempt = async (proxyUri) => {
     const dispatcher = proxyUri
-      ? new ProxyAgent({ uri: proxyUri, connect: { timeout: 10000 } })
-      : undefined;
+      ? new ProxyAgent({ uri: proxyUri, connect: TLS_CONNECT })
+      : new Agent({ connect: TLS_CONNECT });
     try {
       const res = await undiciFetch(url, {
         ...init,
@@ -183,7 +190,13 @@ async function fetchReleaseAsset(name) {
   let latestTag = "";
   for (const apiUrl of apiUrls) {
     try {
-      const r = await undiciFetch(apiUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "9router" } });
+      const dispatcher = new Agent({ connect: TLS_CONNECT });
+      let r;
+      try {
+        r = await undiciFetch(apiUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "9router" }, dispatcher });
+      } finally {
+        try { await dispatcher.close(); } catch { /* ignore */ }
+      }
       if (r.ok) {
         const d = await r.json();
         if (Array.isArray(d.assets) && d.assets.some((a) => a.name === name)) { latestTag = d.tag_name; break; }
@@ -196,7 +209,13 @@ async function fetchReleaseAsset(name) {
     for (const base of MIHOMO_ASSET_BASES) {
       try {
         const url = base + RELEASE_REPO + "/releases/download/" + encodeURIComponent(tag) + "/" + encodeURIComponent(name);
-        const res = await undiciFetch(url, { signal: AbortSignal.timeout(60000) });
+        const dispatcher = new Agent({ connect: TLS_CONNECT });
+        let res;
+        try {
+          res = await undiciFetch(url, { signal: AbortSignal.timeout(60000), dispatcher });
+        } finally {
+          try { await dispatcher.close(); } catch { /* ignore */ }
+        }
         if (res.ok) return Buffer.from(await res.arrayBuffer());
         errors.push(`${tag}@${new URL(base).host}: HTTP ${res.status}`);
       } catch (error) {
