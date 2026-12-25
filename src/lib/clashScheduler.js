@@ -1,11 +1,12 @@
 // Background maintenance for Clash subscription pools:
-// - configurable interval (hours): re-fetch each subscription URL and stamp lastSyncedAt;
+// - configurable interval (hours): fetch each subscription URL via Node and
+//   persist it as a local file provider in <DATA_DIR>/clash/providers/;
 // - configurable interval (hours): delay-test every node in the shared group and persist
 //   the latency-sorted node list that egress failover walks, with latency < proxyMaxLatencyMs.
 import { getProxyPools, updateProxyPool, getSettings } from "@/models";
-import { ensureClashCore, fetchClashNodeList, fetchWithProxyFallback } from "@/lib/network/clashCore";
+import { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider } from "@/lib/network/clashCore";
 
-const DEFAULT_REFRESH_HOURS = 1;
+const DEFAULT_REFRESH_HOURS = 0.5;
 const DEFAULT_TEST_HOURS = 0.5;
 const DEFAULT_MAX_LATENCY_MS = 3000;
 const REQUEST_TIMEOUT_MS = 20000;
@@ -38,7 +39,7 @@ async function activeClashPools() {
 function subscriptionsOf(pools) {
   const subscriptions = {};
   for (const pool of pools) {
-    if (pool.proxyUrl) subscriptions[pool.id] = pool.proxyUrl;
+    if (pool.proxyUrl) subscriptions[pool.id] = { url: pool.proxyUrl, file: true };
   }
   return subscriptions;
 }
@@ -49,21 +50,23 @@ export async function refreshClashSubscriptions() {
   try {
   const pools = await activeClashPools();
   if (pools.length === 0) return;
+  // Ensure the core first, then download/persist each subscription so mihomo
+  // starts with real file-provider payloads on disk (persisted across restarts).
+  let coreStarted = false;
   try {
     await ensureClashCore(subscriptionsOf(pools));
+    coreStarted = true;
   } catch (error) {
-    // No core (e.g. the mihomo download is unreachable): keep the pools and
-    // surface the reason instead of dropping the whole tick.
+    // No core (e.g. the mihomo download is unreachable): still persist the
+    // subscriptions, and surface the core failure in lastSyncError.
     const message = error?.message || String(error);
     for (const pool of pools) await updateProxyPool(pool.id, { lastSyncError: message });
-    return;
   }
-  const now = new Date().toISOString();
   for (const pool of pools) {
     try {
-      const res = await fetchWithProxyFallback(pool.proxyUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      await updateProxyPool(pool.id, { lastSyncedAt: now, lastSyncError: null });
+      await refreshClashProvider(pool.id, pool.proxyUrl, { timeoutMs: REQUEST_TIMEOUT_MS });
+      if (coreStarted) await reloadClashProvider(pool.id);
+      await updateProxyPool(pool.id, { lastSyncedAt: new Date().toISOString(), lastSyncError: null });
     } catch (error) {
       await updateProxyPool(pool.id, { lastSyncError: error?.message || String(error) });
     }
@@ -84,6 +87,17 @@ export async function testClashNodes() {
   let nodes;
   try {
     await ensureClashCore(subscriptionsOf(pools));
+    // Re-fetch on the 30-min test tick so subscription updates & speed tests
+    // stay in lockstep, then ask mihomo to reload the file providers.
+    for (const pool of pools) {
+      try {
+        await refreshClashProvider(pool.id, pool.proxyUrl, { timeoutMs: REQUEST_TIMEOUT_MS });
+        await updateProxyPool(pool.id, { lastSyncedAt: new Date().toISOString(), lastSyncError: null });
+      } catch (error) {
+        await updateProxyPool(pool.id, { lastSyncError: error?.message || String(error) });
+      }
+      await reloadClashProvider(pool.id);
+    }
     nodes = await fetchClashNodeList();
   } catch (error) {
     const message = error?.message || String(error);
@@ -125,6 +139,8 @@ export async function configureClashSchedulers(settings = null) {
     clearInterval(globalThis.__clashSchedulers.refresh);
     clearInterval(globalThis.__clashSchedulers.test);
   }
+  // refreshClashSubscriptions() also reloads providers; running refresh and
+  // test on the same 30-min cadence would fetch twice per tick.
   const refresh = setInterval(
     () => { refreshClashSubscriptions().catch(() => {}); },
     hoursToMs(cfg.clashRefreshIntervalHours, DEFAULT_REFRESH_HOURS)
@@ -142,8 +158,7 @@ export async function configureClashSchedulers(settings = null) {
 export function startClashSchedulers() {
   // Sync shortly after boot instead of waiting a full interval.
   const kickoff = setTimeout(() => {
-    refreshClashSubscriptions().catch(() => {});
-    testClashNodes().catch(() => {});
+    refreshClashSubscriptions().catch(() => {}).finally(() => testClashNodes().catch(() => {}));
   }, 10_000);
   kickoff.unref?.();
   return configureClashSchedulers();

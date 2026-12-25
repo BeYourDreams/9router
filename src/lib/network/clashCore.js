@@ -1,7 +1,10 @@
 // Mihomo (Clash Meta) core lifecycle for Clash subscription proxy pools.
-// The core is downloaded once into <DATA_DIR>/clash, configured with one
-// proxy-provider per active clash pool (interval: 3600 = hourly refresh),
-// and exposed via its external controller API (127.0.0.1:9090).
+// Subscription payloads are fetched by Node (via direct/explicit/env proxy),
+// persisted to <DATA_DIR>/clash/providers/*.yaml and handed to mihomo as
+// "type: file" proxy-providers. That avoids the mihomo self-egress loop where
+// it tries to download its own subscription through its own POOL group.
+// The external controller uses a random loopback port (default 9090 in config
+// builder only).
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
@@ -29,13 +32,74 @@ const MIHOMO_VERSION = "1.19.35";
 const CONTROLLER_TIMEOUT_MS = 20000;
 
 const BIN_DIR = path.join(DATA_DIR, "clash");
+const PROVIDER_DIR = path.join(BIN_DIR, "providers");
 const BIN_PATH = path.join(BIN_DIR, process.platform === "win32" ? "mihomo.exe" : "mihomo");
 const PID_FILE = path.join(BIN_DIR, "core.pid");
+const PROVIDER_REFRESH_MS = 30 * 60 * 1000;
 
 let coreState = null; // { mixedPort }
 
 function sanitizeName(name) {
   return String(name).replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+export function providerFilePath(name) {
+  const safe = sanitizeName(name);
+  if (!safe) throw new Error("invalid provider name");
+  return path.join(PROVIDER_DIR, safe + ".yaml");
+}
+
+// Pull the "proxies:" block out of a Clash subscription YAML and write it as a
+// file provider payload (plain YAML list of proxy entries). Non-Clash payloads
+// (base64 / v2ray / URI list) are kept verbatim so mihomo can still parse them.
+export function extractClashProxiesYaml(text) {
+  const src = String(text || "");
+  const lines = src.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^proxies:\s*(?:#.*)?$/.test(l));
+  if (start < 0) return src.trim() + "\n";
+  const end = lines.findIndex((l, i) => i > start && /^[a-zA-Z_][\w-]*:\s*/.test(l));
+  const block = lines.slice(start + 1, end < 0 ? lines.length : end);
+  // Keep only the proxy list entries (indented lines + contiguous list items).
+  const out = [];
+  for (const l of block) {
+    if (!l.trim() || /^\s*#/.test(l)) continue;
+    if (/^-\s+\S/.test(l) || /^\s+/.test(l)) out.push(l);
+    else if (out.length) break;
+  }
+  if (!out.length) return src.trim() + "\n";
+  return out.join("\n") + "\n";
+}
+
+// Download one subscription URL and persist it to <DATA_DIR>/clash/providers/<name>.yaml.
+// Returns { path, bytes, updated } or throws; callers surface the reason in DB.
+export async function refreshClashProvider(name, url, { timeoutMs = 20000 } = {}) {
+  const res = await fetchWithProxyFallback(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`subscription HTTP ${res.status}`);
+  const raw = await res.text();
+  if (!raw.trim()) throw new Error("empty subscription");
+  const payload = extractClashProxiesYaml(raw);
+  const target = providerFilePath(name);
+  await fs.promises.mkdir(PROVIDER_DIR, { recursive: true });
+  // Atomic replace: the core never reads a half-written provider file.
+  const tmp = `${target}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  await fs.promises.writeFile(tmp, payload, "utf8");
+  await fs.promises.rename(tmp, target);
+  return { path: target, bytes: Buffer.byteLength(payload), updated: true };
+}
+
+// Called after a file provider is refreshed. mihomo does not watch files for
+// "type: file" providers; POST /providers/proxies/:name needs to be triggered.
+export async function reloadClashProvider(name) {
+  const port = coreState?.controllerPort;
+  if (!port) return false;
+  try {
+    const res = await fetch(`http://${CONTROLLER_HOST}:${port}/providers/proxies/${encodeURIComponent(sanitizeName(name))}`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${CONTROLLER_SECRET}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    return res.ok;
+  } catch { return false; }
 }
 
 function assetUrl() {
@@ -130,6 +194,8 @@ function getFreePort() {
   });
 }
 
+// subscriptions can be { name: url } (legacy) or { name: { url, file } };
+// file provider paths are relative to the mihomo -d directory (<DATA_DIR>/clash).
 export function buildClashConfig({ subscriptions, secret, mixedPort, controllerPort = DEFAULT_CONTROLLER_PORT }) {
   const lines = [
     `mixed-port: ${mixedPort}`,
@@ -142,20 +208,25 @@ export function buildClashConfig({ subscriptions, secret, mixedPort, controllerP
   const entries = Object.entries(subscriptions || {});
   if (entries.length > 0) {
     lines.push("proxy-providers:");
-    for (const [rawName, url] of entries) {
+    for (const [rawName, spec] of entries) {
       const name = sanitizeName(rawName);
       // proxy-providers is a MAP (name -> provider). The list form makes
       // mihomo 1.19.35 die with "cannot unmarshal !!seq into
       // map[string]map[string]interface {}" before the controller binds.
+      const isFile = typeof spec === "object" && spec !== null && Boolean(spec.file);
+      const url = typeof spec === "string" ? spec : spec?.url;
       lines.push(`  ${name}:`);
-      lines.push(`    type: http`);
-      lines.push(`    url: ${url}`);
-      lines.push(`    interval: 3600`);
-      lines.push(`    path: ./providers/${name}.yaml`);
+      lines.push(`    type: ${isFile ? "file" : "http"}`);
+      if (isFile) lines.push(`    path: ./providers/${name}.yaml`);
+      else {
+        lines.push(`    url: ${url}`);
+        lines.push(`    interval: ${PROVIDER_REFRESH_MS / 60000}`);
+        lines.push(`    path: ./providers/${name}.yaml`);
+      }
       lines.push(`    health-check:`);
       lines.push(`      enable: true`);
       lines.push(`      url: http://www.gstatic.com/generate_204`);
-      lines.push(`      interval: 1800`);
+      lines.push(`      interval: ${PROVIDER_REFRESH_MS / 60000}`);
     }
     lines.push("proxy-groups:");
     lines.push(`  - name: ${CLASH_GROUP_NAME}`);
@@ -240,13 +311,16 @@ async function startCore(subscriptions) {
   // avoid rare collision
   if (controllerPortValue === mixedPort) { /* re-roll */ }
   coreState = { mixedPort, controllerPort: controllerPortValue };
-  await fs.promises.mkdir(path.join(BIN_DIR, "providers"), { recursive: true });
+  await fs.promises.mkdir(PROVIDER_DIR, { recursive: true });
   const configPath = path.join(BIN_DIR, "config.yaml");
   await fs.promises.writeFile(configPath, buildClashConfig({ subscriptions, secret: CONTROLLER_SECRET, mixedPort, controllerPort: controllerPortValue }));
   // File-backed stdio (not a pipe): a pipe owned by this process dies with it,
   // taking the core down; the log file keeps the core alive across restarts.
   const logFd = fs.openSync(path.join(BIN_DIR, "core.log"), "a");
-  const child = spawn(bin, ["-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32" });
+  // -d is required: mihomo resolves file provider paths relative to the config
+  // directory, and refuses paths outside home/SAFE_PATHS. <DATA_DIR>/clash is
+  // our persistent config directory.
+  const child = spawn(bin, ["-d", BIN_DIR, "-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32", env: { ...process.env, HOME: BIN_DIR } });
   fs.closeSync(logFd);
   child.on("error", () => {});
   child.on("exit", () => {

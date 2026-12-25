@@ -163,16 +163,26 @@ export async function POST(request, { params }) {
     // Clash subscription: test every node through the managed core and store
     // the latency-sorted list the egress failover walks.
     if (isClashSubscriptionPool(proxyPool)) {
-      const { ensureClashCore, fetchClashNodeList } = await import("@/lib/network/clashCore");
+      const { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider } = await import("@/lib/network/clashCore");
       const now = new Date().toISOString();
       try {
         const pools = await getProxyPools({ isActive: true });
+        const clashPools = pools.filter((p) => isClashSubscriptionPool(p) && p.proxyUrl);
         const subscriptions = Object.fromEntries(
-          pools.filter((p) => isClashSubscriptionPool(p) && p.proxyUrl).map((p) => [p.id, p.proxyUrl])
+          clashPools.map((p) => [p.id, { url: p.proxyUrl, file: true }])
         );
         const settings = await (await import("@/lib/localDb")).getSettings();
         const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
         await ensureClashCore(subscriptions);
+        for (const pool of clashPools) {
+          try {
+            await refreshClashProvider(pool.id, pool.proxyUrl, { timeoutMs: 20000 });
+            await updateProxyPool(pool.id, { lastSyncedAt: new Date().toISOString(), lastSyncError: null });
+          } catch (error) {
+            await updateProxyPool(pool.id, { lastSyncError: error?.message || String(error) });
+          }
+          await reloadClashProvider(pool.id);
+        }
         let nodes = await fetchClashNodeList();
         // Only nodes under latency ceiling are usable.
         nodes = nodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
