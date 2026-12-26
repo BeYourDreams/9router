@@ -1,12 +1,23 @@
 // 9router slim bootstrapper. Compiled by packaging/build-exe.mjs with the built-in csc.exe.
 // ponytail: no Node/bun bundled — downloads on first run via mirrors. Ceiling: console window; .NET Framework 4.x required (ships with Windows 10).
 using System;
+using System.Reflection;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Threading;
+
+// Baked by build-exe.mjs --slim so Explorer's Properties shows the release version.
+[assembly: AssemblyTitle("9Router __APP_TAG__")]
+[assembly: AssemblyProduct("9Router")]
+[assembly: AssemblyDescription("9Router Windows launcher __APP_TAG__")]
+[assembly: AssemblyCompany("9Router")]
+[assembly: AssemblyCopyright("9Router")]
+[assembly: AssemblyVersion("__APP_VERSION__")]
+[assembly: AssemblyFileVersion("__APP_VERSION__")]
+[assembly: AssemblyInformationalVersion("__APP_TAG__")]
 
 class App {
   static string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');

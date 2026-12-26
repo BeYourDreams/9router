@@ -184,6 +184,9 @@ async function buildSlimExe(outExe) {
   const nodeVersion = opts.nodeVersion || "latest";
   source = source.replace("__NODE_VERSION__", nodeVersion);
   source = source.replace("__BUN_VERSION__", ""); // "" => latest/download
+  // PE version resource: tag may be vX.Y.Z or vX.Y.Z.N; AssemblyVersion needs 4 numeric parts.
+  const version = tag.replace(/^v/, "").split(".").slice(0, 4).concat(Array(4).fill("0")).slice(0, 4).map((n) => (/^\d+$/.test(n) ? n : "0")).join(".");
+  source = source.replace(/__APP_TAG__/g, tag).replace(/__APP_VERSION__/g, version);
   const stage = join(outDir, ".slim");
   mkdirSync(stage, { recursive: true });
   const patched = join(stage, "launcher.cs");
