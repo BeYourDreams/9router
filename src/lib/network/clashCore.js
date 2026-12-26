@@ -9,8 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, inflateRawSync } from "node:zlib";
 import net from "node:net";
+import os from "node:os";
 import { Agent, ProxyAgent, fetch as undiciFetch } from "undici";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
@@ -22,8 +23,14 @@ import { getCACertificates, setDefaultCACertificates } from "node:tls";
 
 // undici uses its own TLS store (it does not honor setDefaultCACertificates),
 // so pass the merged CA bundle explicitly via Agent/ProxyAgent connect options.
+// IMPORTANT: derive the platform at runtime via os.platform(), never via
+// process.platform — Next/Turbopack builds on Linux fold process.platform into
+// a compile-time constant, which stripped this whole block from the Windows
+// release bundle and made every subscription fetch fail with
+// "unable to verify the first certificate".
+const RUNTIME_PLATFORM = os.platform();
 let SYSTEM_CA = [];
-if (process.platform === "win32" && typeof getCACertificates === "function") {
+if (RUNTIME_PLATFORM === "win32" && typeof getCACertificates === "function") {
   try {
     SYSTEM_CA = [...new Set([...getCACertificates("default"), ...getCACertificates("system")])];
     setDefaultCACertificates(SYSTEM_CA);
@@ -44,9 +51,9 @@ const PROVIDER_DIR = path.join(BIN_DIR, "providers");
 // without .exe, so a stale <DATA_DIR>/clash/mihomo (downloaded while DATA_DIR
 // pointed to a Unix-style path) fails with ENOENT even though the PE binary is
 // valid. Keep the canonical name .exe on Windows and repair legacy files.
-const BIN_NAME = process.platform === "win32" ? "mihomo.exe" : "mihomo";
+const BIN_NAME = RUNTIME_PLATFORM === "win32" ? "mihomo.exe" : "mihomo";
 const BIN_PATH = path.join(BIN_DIR, BIN_NAME);
-const LEGACY_BIN_PATH = process.platform === "win32" ? path.join(BIN_DIR, "mihomo") : null;
+const LEGACY_BIN_PATH = RUNTIME_PLATFORM === "win32" ? path.join(BIN_DIR, "mihomo") : null;
 const PID_FILE = path.join(BIN_DIR, "core.pid");
 // Optional local override / release asset staged beside the app. The usual path
 // is downloading the published mihomo-windows-amd64.exe release asset into
@@ -128,10 +135,10 @@ export async function reloadClashProvider(name) {
 }
 
 function assetUrl() {
-  const os = process.platform === "win32" ? "windows" : process.platform;
-  const arch = process.arch === "x64" ? "amd64" : "arm64";
-  const ext = process.platform === "win32" ? "zip" : "gz";
-  return `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-${os}-${arch}-v${MIHOMO_VERSION}.${ext}`;
+  const platform = RUNTIME_PLATFORM === "win32" ? "windows" : RUNTIME_PLATFORM;
+  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : "386";
+  const ext = RUNTIME_PLATFORM === "win32" ? "zip" : "gz";
+  return `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-${platform}-${arch}-v${MIHOMO_VERSION}.${ext}`;
 }
 
 // Download with fallbacks: explicit proxy -> env proxy -> direct.
@@ -226,6 +233,44 @@ async function fetchReleaseAsset(name) {
   throw new Error(`mihomo release asset download failed [${errors.slice(0, 3).join(" | ")}]`);
 }
 
+// Minimal ZIP reader for the upstream mihomo Windows release asset: locate
+// the mihomo executable in the central directory, then inflate its local-header entry.
+// Avoids depending on an external unzip/PowerShell binary at runtime.
+function extractExeFromZip(zip) {
+  // Upstream mihomo-windows-amd64-vX.zip stores "mihomo-windows-amd64.exe";
+  // some builds/packages use "mihomo.exe". Accept either.
+  const isExeEntry = (entryName) => /(?:^|\/)mihomo(?:-windows-(?:amd64|386))?\.exe$/i.test(entryName);
+  // End of central directory record (EOCD, 0x06054b50).
+  let eocd = -1;
+  for (let i = zip.length - 22; i >= Math.max(0, zip.length - 65557); i--) {
+    if (zip.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("mihomo zip: EOCD not found");
+  const entries = zip.readUInt16LE(eocd + 10);
+  let cd = zip.readUInt32LE(eocd + 16);
+  for (let i = 0; i < entries; i++) {
+    if (zip.readUInt32LE(cd) !== 0x02014b50) throw new Error("mihomo zip: invalid central directory");
+    const method = zip.readUInt16LE(cd + 10);
+    const compSize = zip.readUInt32LE(cd + 20);
+    const nameLen = zip.readUInt16LE(cd + 28);
+    const extraLen = zip.readUInt16LE(cd + 30);
+    const commentLen = zip.readUInt16LE(cd + 32);
+    const localOffset = zip.readUInt32LE(cd + 42);
+    const entryName = zip.subarray(cd + 46, cd + 46 + nameLen).toString("utf8");
+    if (isExeEntry(entryName)) {
+      const localNameLen = zip.readUInt16LE(localOffset + 26);
+      const localExtraLen = zip.readUInt16LE(localOffset + 28);
+      const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+      const compressed = zip.subarray(dataStart, dataStart + compSize);
+      const out = method === 0 ? compressed : inflateRawSync(compressed);
+      if (out.length < 1_000_000) throw new Error("mihomo zip: extracted exe too small");
+      return out;
+    }
+    cd += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error("mihomo zip: mihomo executable not found");
+}
+
 async function ensureBinary() {
   if (fs.existsSync(BIN_PATH)) return BIN_PATH;
   await fs.promises.mkdir(BIN_DIR, { recursive: true });
@@ -238,17 +283,42 @@ async function ensureBinary() {
   }
   // Optional local release-asset stage (e.g. manually placed next to the app).
   const staged = path.resolve(process.cwd(), "assets", "bin", RELEASE_ASSET_NAME);
-  if (process.platform === "win32" && fs.existsSync(staged)) {
+  if (RUNTIME_PLATFORM === "win32" && fs.existsSync(staged)) {
     try {
       fs.copyFileSync(staged, BIN_PATH);
       return BIN_PATH;
     } catch { /* fall through to release asset download */ }
   }
-  if (process.platform === "win32") {
+  if (RUNTIME_PLATFORM === "win32") {
     // Primary: our own GitHub release asset (mirrors-first, no zip extraction).
-    const buf = await fetchReleaseAsset(RELEASE_ASSET_NAME);
-    await fs.promises.writeFile(BIN_PATH, buf);
-    return BIN_PATH;
+    try {
+      const buf = await fetchReleaseAsset(RELEASE_ASSET_NAME);
+      await fs.promises.writeFile(BIN_PATH, buf);
+      return BIN_PATH;
+    } catch (releaseError) {
+      // Fallback: upstream mihomo Windows zip (the .gz URL does not exist).
+      // Try mirrors first — github.com release downloads are often blocked or
+      // time out on some networks — then read the exe straight out of the ZIP
+      // with a minimal local-header reader (no external unzip binary needed).
+      console.warn(`[clashCore] release asset download failed (${releaseError?.message || releaseError}), falling back to upstream mihomo zip`);
+      const upstreamZipUrl = assetUrl();
+      let zipRes = null;
+      let zipError = null;
+      for (const base of MIHOMO_ASSET_BASES) {
+        const url = base + "MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/" + path.basename(upstreamZipUrl);
+        try {
+          const res = await fetchWithProxyFallback(url);
+          if (res.ok) { zipRes = res; break; }
+          zipError = new Error(`mihomo binary download failed: ${res.status}`);
+        } catch (error) {
+          zipError = error;
+        }
+      }
+      if (!zipRes) throw zipError || new Error("mihomo binary download failed");
+      const out = extractExeFromZip(Buffer.from(await zipRes.arrayBuffer()));
+      await fs.promises.writeFile(BIN_PATH, out);
+      return BIN_PATH;
+    }
   }
   // Non-Windows: upstream mihomo release .gz (with proxy/env/direct fallbacks).
   const res = await fetchWithProxyFallback(assetUrl());
@@ -371,7 +441,7 @@ async function waitForController(port, child, timeoutMs = CONTROLLER_TIMEOUT_MS)
 // fresh spawn could never bind the controller. Kill it by pid file first.
 function isOurCore(pid) {
   try {
-    if (process.platform === "win32") {
+    if (RUNTIME_PLATFORM === "win32") {
       const out = execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true });
       return /mihomo/i.test(out);
     }
@@ -385,7 +455,7 @@ async function killStaleCore() {
   try {
     const pid = Number(fs.readFileSync(PID_FILE, "utf8").trim());
     if (Number.isFinite(pid) && pid > 0 && isOurCore(pid)) {
-      if (process.platform === "win32") {
+      if (RUNTIME_PLATFORM === "win32") {
         spawn("taskkill", ["/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
       } else {
         process.kill(pid, "SIGKILL");
@@ -410,7 +480,7 @@ async function startCore(subscriptions) {
   // -d is required: mihomo resolves file provider paths relative to the config
   // directory, and refuses paths outside home/SAFE_PATHS. <DATA_DIR>/clash is
   // our persistent config directory.
-  const child = spawn(bin, ["-d", BIN_DIR, "-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: process.platform !== "win32" });
+  const child = spawn(bin, ["-d", BIN_DIR, "-f", configPath], { cwd: BIN_DIR, stdio: ["ignore", logFd, logFd], detached: RUNTIME_PLATFORM !== "win32" });
   fs.closeSync(logFd);
   child.on("error", (err) => { child.__spawnError = err; });
   child.on("exit", () => {

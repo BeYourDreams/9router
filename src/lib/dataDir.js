@@ -3,9 +3,13 @@ import path from "path";
 import os from "os";
 
 const APP_NAME = "9router";
+// Resolve at runtime: Next/Turbopack folds process.platform into a compile-time
+// constant on Linux build agents, which used to turn Windows into "~/.9router"
+// instead of "%APPDATA%/9router".
+const RUNTIME_PLATFORM = os.platform();
 
 function defaultDir() {
-  if (process.platform === "win32") {
+  if (RUNTIME_PLATFORM === "win32") {
     return path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), APP_NAME);
   }
   return path.join(os.homedir(), `.${APP_NAME}`);
@@ -17,7 +21,7 @@ export function getDataDir() {
 
   // On Windows, ignore Unix-style absolute paths (e.g. /var/lib/...) that come
   // from a Linux-targeted .env or Docker config — they are not valid here.
-  if (process.platform === "win32" && /^\//.test(configured)) {
+  if (RUNTIME_PLATFORM === "win32" && /^\//.test(configured)) {
     console.warn(`[DATA_DIR] '${configured}' is a Unix path on Windows → fallback to default`);
     return defaultDir();
   }

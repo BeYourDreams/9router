@@ -1,7 +1,20 @@
 import { ProxyAgent, fetch as undiciFetch } from "undici";
+import os from "node:os";
+import { getCACertificates } from "node:tls";
 
+// Cloudflare's /cdn-cgi/trace returns 404 for HEAD, so the probe must use GET.
 const DEFAULT_TEST_URL = "https://cloudflare.com/cdn-cgi/trace";
 const DEFAULT_TIMEOUT_MS = 8000;
+
+// Match clashCore's system CA bundle on Windows: undici ignores
+// setDefaultCACertificates() and must get the CA list via dispatcher connect.
+let SYSTEM_CA = [];
+if (os.platform() === "win32" && typeof getCACertificates === "function") {
+  try {
+    SYSTEM_CA = [...new Set([...getCACertificates("default"), ...getCACertificates("system")])];
+  } catch { /* ignore */ }
+}
+const TLS_CONNECT = SYSTEM_CA.length ? { ca: SYSTEM_CA } : {};
 
 function getErrorMessage(err) {
   if (!err) return "Unknown error";
@@ -45,7 +58,7 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs } = {}) {
       dispatcher = new ProxyAgent({
         uri: normalizedProxyUrl,
         // Avoid hanging on slow CONNECT/TLS
-        connect: { timeout: normalizedTimeoutMs },
+        connect: { ...TLS_CONNECT, timeout: normalizedTimeoutMs },
       });
     } catch (err) {
       return {
@@ -70,7 +83,7 @@ export async function testProxyUrl({ proxyUrl, testUrl, timeoutMs } = {}) {
 
     try {
       const res = await undiciFetch(normalizedTestUrl, {
-        method: "HEAD",
+        method: "GET",
         dispatcher,
         signal: controller.signal,
         headers: {
