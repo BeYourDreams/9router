@@ -536,6 +536,14 @@ export default function ModelSelectModal({
   // Parse search query into structured query (regex, positive tokens, negative tokens)
   const parsedQuery = useMemo(() => parseSearchQuery(searchQuery), [searchQuery]);
 
+  // Picker-level provider filter (independent of the search string).
+  const allowedProviderIds = useMemo(() => {
+    const ids = Array.isArray(providerFilter) && providerFilter.length > 0
+      ? providerFilter
+      : selectedProviders;
+    return ids.length > 0 ? new Set(ids) : null;
+  }, [providerFilter, selectedProviders]);
+
   // Filter combos by search query (and hide combos when kindFilter is set — combos are LLM-only by design)
   const filteredCombos = useMemo(() => {
     if (kindFilter || capFilter || allowedProviderIds) return [];
@@ -559,14 +567,6 @@ export default function ModelSelectModal({
       color: group.color,
     }));
   }, [groupedModels]);
-
-  // Picker-level provider filter (independent of the search string).
-  const allowedProviderIds = useMemo(() => {
-    const ids = Array.isArray(providerFilter) && providerFilter.length > 0
-      ? providerFilter
-      : selectedProviders;
-    return ids.length > 0 ? new Set(ids) : null;
-  }, [providerFilter, selectedProviders]);
 
   const toggleProviderFilter = (id) => {
     setSelectedProviders((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
@@ -842,14 +842,7 @@ export default function ModelSelectModal({
                   {translate("Select All")} ({visibleUnadded.length})
                 </button>
               )}
-              {addedModelValues.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleDeselectAllVisible}
-                  className="px-2 py-0.5 rounded text-[11px] font-medium bg-border/40 text-text-muted hover:text-text-main hover:bg-border/60 transition-colors cursor-pointer"
-                  title="Deselect all filtered models"
-                >
-{visibleAdded.length > 0 && (
+              {visibleAdded.length > 0 && (
                 <button
                   type="button"
                   onClick={handleDeselectAllVisible}
@@ -868,8 +861,6 @@ ${missingAddedValues.slice(0, 8).join(", ")}${missingAddedValues.length > 8 ? " 
                   className="px-2 py-0.5 rounded text-[11px] font-medium bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors cursor-pointer"
                 >
                   {translate("Remove Missing")} ({missingAddedValues.length})
-                </button>
-              )}
                 </button>
               )}
             </div>
