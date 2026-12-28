@@ -137,10 +137,19 @@ export async function reloadClashProvider(name) {
   } catch { return false; }
 }
 
-function assetUrl() {
+// Upstream mihomo names Windows assets `mihomo-windows-<arch>-v<ver>.zip`
+// (not `mihomo-win32-...gz`), and Linux/macOS assets `.gz`. Keep the OS token
+// and extension paired here so no stale build can ever assemble a bogus URL
+// like `mihomo-win32-amd64-v1.19.35.gz` (which 404s on every mirror).
+function upstreamTarget() {
   const platform = RUNTIME_PLATFORM === "win32" ? "windows" : RUNTIME_PLATFORM;
   const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : "386";
   const ext = RUNTIME_PLATFORM === "win32" ? "zip" : "gz";
+  return { platform, arch, ext };
+}
+
+function assetUrl() {
+  const { platform, arch, ext } = upstreamTarget();
   return `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-${platform}-${arch}-v${MIHOMO_VERSION}.${ext}`;
 }
 
@@ -148,9 +157,7 @@ function assetUrl() {
 // filename can 404 when upstream changes its naming (e.g. go-version suffixes);
 // reading the release API picks a real asset for the current version/arch.
 async function upstreamAssetPath() {
-  const platform = RUNTIME_PLATFORM === "win32" ? "windows" : RUNTIME_PLATFORM;
-  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : "386";
-  const ext = RUNTIME_PLATFORM === "win32" ? "zip" : "gz";
+  const { platform, arch, ext } = upstreamTarget();
   const fallback = path.basename(assetUrl());
   const apiUrls = [
     "https://gh-proxy.com/https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/v" + MIHOMO_VERSION,
@@ -170,7 +177,8 @@ async function upstreamAssetPath() {
       const d = await r.json();
       const names = (Array.isArray(d.assets) ? d.assets : []).map((a) => a.name).filter(Boolean);
       // Prefer the plain versioned asset, then any matching platform/arch build
-      // (upstream adds go-version/v1-v3 suffixes), newest first.
+      // (upstream adds go-version/v1-v3 suffixes), newest first. Never accept a
+      // `win32` / `.gz` Windows cross-product that does not exist upstream.
       const exact = `mihomo-${platform}-${arch}-v${MIHOMO_VERSION}.${ext}`;
       const candidates = names.filter((n) =>
         n.startsWith(`mihomo-${platform}-${arch}-`) && n.endsWith(`v${MIHOMO_VERSION}.${ext}`)
