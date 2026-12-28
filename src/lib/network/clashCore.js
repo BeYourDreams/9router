@@ -58,9 +58,10 @@ const BIN_NAME = RUNTIME_PLATFORM === "win32" ? "mihomo.exe" : "mihomo";
 const BIN_PATH = path.join(BIN_DIR, BIN_NAME);
 const LEGACY_BIN_PATH = RUNTIME_PLATFORM === "win32" ? path.join(BIN_DIR, "mihomo") : null;
 const PID_FILE = path.join(BIN_DIR, "core.pid");
-// Optional local override / release asset staged beside the app. The usual path
-// is downloading the published mihomo-windows-amd64.exe release asset into
-// <DATA_DIR>/clash/mihomo.exe (see ensureBinary + fetchReleaseAsset).
+// Optional local override: NINEROUTER_MIHOMO_BIN is set by the exe launcher
+// (runtime/mihomo.exe, downloaded like bun at startup) or by an operator.
+// The usual fallback is downloading the published mihomo-windows-amd64.exe
+// release asset into <DATA_DIR>/clash/mihomo.exe (see ensureBinary + fetchReleaseAsset).
 const RELEASE_ASSET_NAME = "mihomo-windows-amd64.exe";
 const MIHOMO_ASSET_BASES = [
   "https://gh-proxy.com/https://github.com/",
@@ -343,6 +344,17 @@ function extractExeFromZip(zip) {
 async function ensureBinary() {
   if (fs.existsSync(BIN_PATH)) return BIN_PATH;
   await fs.promises.mkdir(BIN_DIR, { recursive: true });
+  // Exe-bundled / operator-provided binary: stage it before any network fetch so
+  // Windows exe installs never depend on a runtime GitHub download.
+  const stagedBin = (process.env.NINEROUTER_MIHOMO_BIN || '').trim();
+  if (stagedBin && fs.existsSync(stagedBin)) {
+    try {
+      const tmp = BIN_PATH + '.' + process.pid + '.' + crypto.randomBytes(4).toString('hex') + '.tmp';
+      await fs.promises.copyFile(stagedBin, tmp);
+      await fs.promises.rename(tmp, BIN_PATH);
+      return BIN_PATH;
+    } catch { /* fall through to other sources */ }
+  }
   // Repair a legacy no-extension Windows binary left by an earlier download.
   if (LEGACY_BIN_PATH && fs.existsSync(LEGACY_BIN_PATH)) {
     try {

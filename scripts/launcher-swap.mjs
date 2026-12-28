@@ -6,18 +6,18 @@
 // instance holding the exe -> swap fails; upgrade: a per-user scheduled task.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function parseArgs(argv) {
-  const out = { waitPid: 0, exe: '', staged: '', version: '', args: '[]', noRelaunch: false, selfCheck: false };
+  const out = { waitPid: 0, exe: '', staged: '', bundle: '', version: '', args: '[]', noRelaunch: false, selfCheck: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--no-relaunch') out.noRelaunch = true;
     else if (arg === '--self-check') out.selfCheck = true;
-    else if (['--wait-pid', '--exe', '--staged', '--version', '--args'].includes(arg)) {
+    else if (['--wait-pid', '--exe', '--staged', '--bundle', '--version', '--args'].includes(arg)) {
       const value = argv[++i];
       if (!value) throw new Error(arg + ' needs a value');
       out[arg.slice(2)] = value;
@@ -28,6 +28,15 @@ function parseArgs(argv) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+function alive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === 'win32') {
+    const r = spawnSync('tasklist', ['/FI', 'PID eq ' + pid, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true });
+    return r.status === 0 && String(r.stdout || '').includes(String(pid) + '"');
+  }
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
 async function waitForExit(pid) {
   // Windows: signal 0 is not reliable here, so the session owner is stopped explicitly.
   // This is the launcher that started this updater (process.ppid), never another instance.
@@ -35,20 +44,36 @@ async function waitForExit(pid) {
     if (process.platform === 'win32') spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { windowsHide: true });
     else try { process.kill(pid, 'SIGKILL'); } catch {}
   }
-  await sleep(200);
+  // Never swap a running exe: Windows allows renaming it, which leaves the old
+  // process alive holding port 20128 and the new instance exiting immediately.
+  for (let i = 0; i < 50 && alive(pid); i++) await sleep(100);
+  if (alive(pid)) throw new Error('launcher pid ' + pid + ' did not exit; aborting swap');
 }
 
-function swap({ exe, staged, version }) {
+function swap({ exe, staged, bundle, version }) {
+  const root = dirname(exe);
   const backup = exe + '.old';
   rmSync(backup, { force: true });
   renameSync(exe, backup);
   try {
-    renameSync(staged, exe);
+    if (bundle) {
+      cpSync(join(bundle, '9router.exe'), exe);
+    } else {
+      renameSync(staged, exe);
+    }
   } catch (error) {
     renameSync(backup, exe);
     throw error;
   }
-  writeFileSync(join(dirname(exe), '.launcher-version'), version + '\n');
+  // Companion scripts used by the new exe must match its version. Copy from the
+  // staged bundle; anything not in the bundle is left alone (e.g. user data).
+  if (bundle) {
+    for (const name of ['update-and-start.mjs', 'launcher-swap.mjs', 'releaseStamp.mjs', 'appConfig.cjs', '9router.config.template.json']) {
+      const src = join(bundle, 'scripts', name);
+      if (existsSync(src)) cpSync(src, join(root, 'scripts', name));
+    }
+  }
+  writeFileSync(join(root, '.launcher-version'), version + '\n');
   return backup;
 }
 

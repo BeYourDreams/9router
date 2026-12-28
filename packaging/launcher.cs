@@ -23,12 +23,16 @@ class App {
   static string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
   static string NodeExe = Path.Combine(Root, "runtime", "node.exe");
   static string BunExe = Path.Combine(Root, "runtime", "bun.exe");
+  static string MihomoExe = Path.Combine(Root, "runtime", "mihomo.exe");
   static string LauncherScript = Path.Combine(Root, "scripts", "update-and-start.mjs");
   const string RunKey = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
   const string RunName = "9Router";
   // Baked by build-exe.mjs --slim
   const string NODE_VERSION = "__NODE_VERSION__";
   const string BUN_VERSION = "__BUN_VERSION__"; // "" means latest
+  // Baked by build-exe.mjs from src/lib/network/clashCore.js so the exe and the
+  // app always fetch the same upstream mihomo release.
+  const string MIHOMO_VERSION = "__MIHOMO_VERSION__";
 
   static void Main(string[] args) {
     try { MainCore(args); }
@@ -46,6 +50,7 @@ class App {
     if (!File.Exists(LauncherScript)) Die("scripts/update-and-start.mjs is missing beside 9router.exe — re-extract the zip");
     EnsureNode();
     EnsureBun();
+    EnsureMihomo();
 
     int port = GetPort(args);
     // 9router.config.json beside the exe (hot reloaded by update-and-start.mjs).
@@ -69,6 +74,9 @@ class App {
     // Windows: trust the OS certificate store (corporate/MITM root CAs) for Node and undici.
     psi.EnvironmentVariables["NODE_OPTIONS"] = EnvOr("NODE_OPTIONS", "--use-system-ca");
     if (File.Exists(BunExe)) psi.EnvironmentVariables["OPENCODE_BUN_BIN"] = EnvOr("OPENCODE_BUN_BIN", BunExe);
+    // clashCore.js copies this into <DATA_DIR>/clash/mihomo.exe on demand,
+    // so the app never needs to download a core at runtime.
+    if (File.Exists(MihomoExe)) psi.EnvironmentVariables["NINEROUTER_MIHOMO_BIN"] = EnvOr("NINEROUTER_MIHOMO_BIN", MihomoExe);
     var child = Process.Start(psi);
     if (child == null) Die("failed to start node");
 
@@ -150,7 +158,28 @@ class App {
     catch (Exception e) { Console.Error.WriteLine("[9router] bun download failed (optional): " + e.Message); }
   }
 
-  static void DownloadAndExtract(string[] urls, string exeName, string dest, string innerPath) {
+  // ponytail: like bun, stage the Windows mihomo core at exe startup so proxy pools
+  // never hit an upstream 404 during a request. Optional: failure only warns, the app
+  // still starts and falls back to its own runtime download.
+  static void EnsureMihomo() {
+    if (File.Exists(MihomoExe)) return;
+    string ver = MIHOMO_VERSION;
+    string name = "mihomo-windows-amd64-v" + ver + ".zip";
+    string[] bases = new string[] {
+      "https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/v" + ver + "/",
+      "https://ghproxy.net/https://github.com/MetaCubeX/mihomo/releases/download/v" + ver + "/",
+      "https://github.com/MetaCubeX/mihomo/releases/download/v" + ver + "/"
+    };
+    string[] urls = new string[bases.Length];
+    for (int i = 0; i < bases.Length; i++) urls[i] = bases[i] + name;
+    Console.WriteLine("[9router] mihomo core missing, downloading " + ver + " ...");
+    try {
+      DownloadAndExtract(urls, "mihomo.exe", MihomoExe, name + "/mihomo.exe",
+        new string[] { "mihomo-windows-amd64.exe", "mihomo.exe" });
+    } catch (Exception e) { Console.Error.WriteLine("[9router] mihomo download failed (optional): " + e.Message); }
+  }
+
+  static void DownloadAndExtract(string[] urls, string exeName, string dest, string innerPath, string[] aliases = null) {
     Directory.CreateDirectory(Path.GetDirectoryName(dest));
     string tmp = Path.Combine(Path.GetTempPath(), "9router-dl-" + Guid.NewGuid().ToString("n") + ".zip");
     Exception last = null;
@@ -168,8 +197,9 @@ class App {
     Directory.CreateDirectory(unpack);
     try {
       ZipFile.ExtractToDirectory(tmp, unpack);
-      string found = FindFile(unpack, exeName);
+      string found = FindFile(unpack, exeName, aliases);
       if (found == null) throw new Exception(exeName + " not found in archive");
+      if (exeName == "mihomo.exe" && new FileInfo(found).Length < 10000000) throw new Exception("downloaded mihomo.exe too small");
       if (File.Exists(dest)) File.Delete(dest);
       File.Move(found, dest);
       Console.WriteLine("[9router] ready: " + dest);
@@ -189,9 +219,20 @@ class App {
     if (!fi.Exists || fi.Length < 1024) throw new Exception("downloaded file too small");
   }
 
-  static string FindFile(string dir, string name) {
-    string[] files = Directory.GetFiles(dir, name, SearchOption.AllDirectories);
-    if (files.Length > 0) return files[0];
+  static string FindFile(string dir, string name, string[] aliases = null) {
+    string[] files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+    foreach (string f in files) {
+      string baseName = Path.GetFileName(f);
+      if (string.Equals(baseName, name, StringComparison.OrdinalIgnoreCase)) return f;
+    }
+    if (aliases != null) {
+      foreach (string f in files) {
+        string baseName = Path.GetFileName(f);
+        foreach (string alias in aliases) {
+          if (string.Equals(baseName, alias, StringComparison.OrdinalIgnoreCase)) return f;
+        }
+      }
+    }
     return null;
   }
 

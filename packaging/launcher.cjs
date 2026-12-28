@@ -12,6 +12,7 @@ const { dirname, join } = require("node:path");
 const root = dirname(process.execPath);
 const nodeExe = join(root, "runtime", "node.exe");
 const bunExe = join(root, "runtime", "bun.exe");
+const mihomoExe = join(root, "runtime", "mihomo.exe");
 const launcherScript = join(root, "scripts", "update-and-start.mjs");
 const args = process.argv.slice(2); // SEA: argv[0] and argv[1] are both the exe path
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -64,7 +65,7 @@ const port = Number(portFlag) || Number((args.find((a) => a.startsWith("--port="
 // 9router.config.json beside the exe. Read once here for the flags; the child
 // (update-and-start.mjs) re-reads it when arming the update timer, so edits are hot.
 // Missing file => write the commented template so there is something to edit.
-const { readConfig: readAppConfig, ensureConfig } = require(join(root, "scripts", "appConfig.cjs"));
+const { readConfig: readAppConfig, ensureConfig, configPath: configPathOf } = require(join(root, "scripts", "appConfig.cjs"));
 const fs = require("node:fs");
 let template;
 try { template = fs.readFileSync(join(root, "scripts", "9router.config.template.json"), "utf8"); }
@@ -96,6 +97,8 @@ const child = spawn(
       ...process.env,
       NINEROUTER_LAUNCHER_PID: String(process.pid),
       ...(existsSync(bunExe) ? { OPENCODE_BUN_BIN: process.env.OPENCODE_BUN_BIN || bunExe } : {}),
+      // clashCore.js copies this into <DATA_DIR>/clash/mihomo.exe on demand.
+      ...(existsSync(mihomoExe) ? { NINEROUTER_MIHOMO_BIN: process.env.NINEROUTER_MIHOMO_BIN || mihomoExe } : {}),
     },
   },
 );

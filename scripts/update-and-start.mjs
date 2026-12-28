@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { setExeTitle, writeReleaseStamp } from './releaseStamp.mjs';
@@ -141,7 +141,9 @@ async function scheduleLauncherUpdate(release, opts) {
   let current = '';
   try { current = readFileSync(join(dirname(exePath), '.launcher-version'), 'utf8').trim(); } catch {}
   if (current === tag || current.startsWith('dev-')) return;
-  const wanted = '9router-launcher-' + tag + '.exe';
+  // Full launcher bundle (9router.exe + companion scripts), not just the exe:
+  // otherwise the new exe runs an old update-and-start.mjs forever.
+  const wanted = '9router-launcher-' + tag + '.zip';
   const asset = (release.assets || []).find((item) => item.name === wanted);
   if (!asset) return;
   const stagingDir = join(dirname(exePath), '.launcher-updates');
@@ -162,12 +164,25 @@ async function scheduleLauncherUpdate(release, opts) {
     console.warn('[9router] launcher update skipped: ' + last.message);
     return;
   }
+  const bundleDir = join(stagingDir, 'bundle-' + tag);
+  rmSync(bundleDir, { recursive: true, force: true });
+  mkdirSync(bundleDir, { recursive: true });
+  try {
+    await run('tar', ['-xf', basename(staged), '-C', relative(dirname(staged), bundleDir)], { cwd: dirname(staged) });
+  } catch (error) {
+    console.warn('[9router] launcher bundle extract failed: ' + error.message);
+    return;
+  }
+  if (!existsSync(join(bundleDir, '9router.exe')) || !existsSync(join(bundleDir, 'scripts', 'update-and-start.mjs'))) {
+    console.warn('[9router] launcher bundle is missing 9router.exe or scripts/update-and-start.mjs');
+    return;
+  }
   const internal = new Set(['--background-update', '--skip-pull', '--update-only', '--check', '--self-check']);
   const relaunchArgs = process.argv.slice(2).filter((a) => !internal.has(a));
   if (!relaunchArgs.includes('--no-browser')) relaunchArgs.push('--no-browser');
   const helperArgs = [
     join(SCRIPT_DIR, 'launcher-swap.mjs'), '--wait-pid', String(launcherPid),
-    '--exe', exePath, '--staged', staged, '--version', tag, '--args', JSON.stringify(relaunchArgs),
+    '--exe', exePath, '--bundle', bundleDir, '--version', tag, '--args', JSON.stringify(relaunchArgs),
   ];
   if (process.env.NINEROUTER_LAUNCHER_NO_RELAUNCH === '1') helperArgs.push('--no-relaunch');
   const helper = spawn(process.execPath, helperArgs, { cwd: dirname(exePath), detached: true, stdio: 'ignore', windowsHide: true });
@@ -587,10 +602,16 @@ async function selfCheck() {
   const payload = join(root, 'payload');
   mkdirSync(payload);
   // Fake launcher + tagged launcher asset: exercises the exe swap path without Node SEA.
-  const launcherAsset = '9router-launcher-' + tag + '.exe';
+  const launcherAsset = '9router-launcher-' + tag + '.zip';
+  const bundle = join(root, 'bundle');
+  mkdirSync(join(bundle, 'scripts'), { recursive: true });
+  writeFileSync(join(bundle, '9router.exe'), 'new\n');
+  writeFileSync(join(bundle, 'scripts', 'update-and-start.mjs'), 'new-script\n');
   writeFileSync(join(root, '9router.exe'), 'old\n');
+  mkdirSync(join(root, 'scripts'), { recursive: true });
+  writeFileSync(join(root, 'scripts', 'update-and-start.mjs'), 'old-script\n');
   writeFileSync(join(root, '.launcher-version'), oldTag + '\n');
-  writeFileSync(join(root, launcherAsset), 'new\n');
+  await run('tar', ['-a', '-cf', launcherAsset, '-C', bundle, '.'], { cwd: root });
   writeFileSync(join(root, launcherAsset + '.sha256'), createHash('sha256').update(readFileSync(join(root, launcherAsset))).digest('hex') + '  ' + launcherAsset + '\n');
   // Exercise the alias symlink that Windows bsdtar breaks on extraction.
   let aliasLinked = false;
@@ -696,9 +717,10 @@ async function selfCheck() {
       throw new Error('release alias symlink was not materialized');
     }
     if (!accepted.output().includes('launcher update staged: ' + tag)) throw new Error('launcher update was not staged: ' + accepted.output());
-    for (let i = 0; i < 40 && readFileSync(join(root, '9router.exe'), 'utf8') !== 'new\n'; i++) await new Promise((done) => setTimeout(done, 100));
+    for (let i = 0; i < 40 && readFileSync(join(root, '.launcher-version'), 'utf8').trim() !== tag; i++) await new Promise((done) => setTimeout(done, 100));
     await new Promise((done) => setTimeout(done, 500)); // helper still owns cwd while it logs
     if (readFileSync(join(root, '9router.exe'), 'utf8') !== 'new\n') throw new Error('launcher was not swapped');
+    if (readFileSync(join(root, 'scripts', 'update-and-start.mjs'), 'utf8') !== 'new-script\n') throw new Error('companion script was not swapped');
     if (readFileSync(join(root, '.launcher-version'), 'utf8').trim() !== tag) throw new Error('launcher version marker missing');
     if (!accepted.output().includes('update attempt 3/3')) throw new Error('retry limit was not reached');
     await stopChild(accepted.child);

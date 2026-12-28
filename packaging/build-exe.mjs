@@ -9,6 +9,7 @@
 //   9router.exe                  Node SEA launcher — the Node runtime is inside this file
 //   runtime/node.exe             runs the app (a SEA cannot load app files from disk)
 //   runtime/bun.exe              OpenCode free-lane sidecar (OPENCODE_BUN_BIN)
+//   runtime/mihomo.exe           Clash proxy core (NINEROUTER_MIHOMO_BIN)
 //   scripts/update-and-start.mjs download + sha256 + extract + start + background update
 //   .releases/<tag>/             one pre-extracted release, so the first start is offline
 //   .releases/.current           release to serve; a newer GitHub tag replaces it in background
@@ -22,7 +23,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createWriteStream, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
@@ -33,6 +34,13 @@ import { formatStamp } from "../scripts/releaseStamp.mjs";
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SEA_FUSE = "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2";
 // Same mirror order as scripts/update-and-start.mjs: direct github.com times out where it is blocked.
+const MIHOMO_VERSION = readFileSync(new URL("../src/lib/network/clashCore.js", import.meta.url), "utf8")
+  .match(/const MIHOMO_VERSION = "([^"]+)"/)?.[1] || "1.19.35";
+const MIHOMO_BASES = [
+  "https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
+  "https://ghproxy.net/https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
+  "https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
+];
 const BUN_BASES = [
   "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/latest/download/",
   "https://ghproxy.net/https://github.com/oven-sh/bun/releases/latest/download/",
@@ -40,11 +48,13 @@ const BUN_BASES = [
 ];
 
 function parseArgs(argv) {
-  const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "", slim: false, nodeVersion: "", prebaked: false };
+  const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "", mihomo: true, mihomoPath: "", slim: false, nodeVersion: "", prebaked: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-zip") out.zip = false;
     else if (arg === "--no-bun") out.bun = false;
+    else if (arg === "--no-mihomo") out.mihomo = false;
+    else if (arg === "--mihomo") out.mihomoPath = argv[++i];
     else if (arg === "--slim") out.slim = true;
     else if (arg === "--prebaked") out.prebaked = true;
     else if (arg === "--app-dir") out.appDir = argv[++i];
@@ -156,6 +166,55 @@ async function ensureBun(dest) {
   console.log("[exe] bun downloaded");
 }
 
+/** runtime/mihomo.exe: explicit --mihomo path, an existing file, or the pinned upstream zip (cached). */
+async function ensureMihomo(dest) {
+  if (existsSync(dest)) {
+    console.log("[exe] keeping existing " + dest);
+    return;
+  }
+  if (!opts.mihomo) {
+    console.warn("[exe] --no-mihomo: the bundle has no mihomo.exe (clashCore falls back to runtime download)");
+    return;
+  }
+  if (opts.mihomoPath) {
+    copyFileSync(resolve(opts.mihomoPath), dest);
+    console.log("[exe] mihomo from " + opts.mihomoPath);
+    return;
+  }
+  const cacheDir = resolve(PROJECT_ROOT, "product", ".cache");
+  const zip = join(cacheDir, "mihomo-windows-amd64-v" + MIHOMO_VERSION + ".zip");
+  mkdirSync(cacheDir, { recursive: true });
+  if (!existsSync(zip)) {
+    let last;
+    for (const base of MIHOMO_BASES) {
+      try {
+        console.log("[exe] downloading mihomo-windows-amd64-v" + MIHOMO_VERSION + ".zip via " + new URL(base).host + "...");
+        await download(base + "mihomo-windows-amd64-v" + MIHOMO_VERSION + ".zip", zip);
+        last = null;
+        break;
+      } catch (error) {
+        last = error;
+        rmSync(zip, { force: true });
+      }
+    }
+    if (last) throw new Error("cannot download mihomo (pass --mihomo <mihomo.exe> or --no-mihomo): " + last.message);
+  }
+  const unpacked = join(cacheDir, "mihomo");
+  rmSync(unpacked, { recursive: true, force: true });
+  await powershell(
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[System.IO.Compression.ZipFile]::ExtractToDirectory('" + zip + "','" + unpacked + "')",
+  );
+  const found = readdirSync(unpacked, { recursive: true })
+    .map(String)
+    .find((p) => /(?:^|[\/])mihomo(?:-windows-amd64)?.exe$/i.test(p));
+  if (!found) throw new Error("mihomo.exe not found inside " + zip);
+  const exe = join(unpacked, found);
+  if (statSync(exe).size < 10_000_000) throw new Error("mihomo.exe too small inside " + zip);
+  copyFileSync(exe, dest);
+  console.log("[exe] mihomo downloaded");
+}
+
 /** 9router.exe: this Node binary + the launcher script injected as the SEA blob. */
 async function buildSea(outExe) {
   const stage = join(outDir, ".sea");
@@ -184,6 +243,7 @@ async function buildSlimExe(outExe) {
   const nodeVersion = opts.nodeVersion || "latest";
   source = source.replace("__NODE_VERSION__", nodeVersion);
   source = source.replace("__BUN_VERSION__", ""); // "" => latest/download
+  source = source.replace("__MIHOMO_VERSION__", MIHOMO_VERSION);
   // PE version resource: tag may be vX.Y.Z or vX.Y.Z.N; AssemblyVersion needs 4 numeric parts.
   const version = tag.replace(/^v/, "").split(".").slice(0, 4).concat(Array(4).fill("0")).slice(0, 4).map((n) => (/^\d+$/.test(n) ? n : "0")).join(".");
   source = source.replace(/__APP_TAG__/g, tag).replace(/__APP_VERSION__/g, version);
@@ -193,7 +253,7 @@ async function buildSlimExe(outExe) {
   writeFileSync(patched, source);
   await run(csc, ["/nologo", "/optimize+", "/target:exe", "/out:" + outExe, "/r:System.IO.Compression.FileSystem.dll", "/r:System.IO.Compression.dll", patched]);
   rmSync(stage, { recursive: true, force: true });
-  console.log("[exe] slim " + outExe + " (node " + nodeVersion + ", bun latest)");
+  console.log("[exe] slim " + outExe + " (node " + nodeVersion + ", bun latest, mihomo " + MIHOMO_VERSION + ")");
 }
 
 function findCsc() {
@@ -260,22 +320,29 @@ for (const name of ["enable-autostart.cmd", "disable-autostart.cmd"]) {
 // 3. runtimes + exe
 mkdirSync(join(outDir, "runtime"), { recursive: true });
 if (opts.slim) {
-  // ponytail: ship no node/bun; the slim exe downloads them on first run via mirrors.
-  console.log("[exe] slim mode: node/bun will be downloaded on first run");
+  // ponytail: ship no node/bun/mihomo; the slim exe downloads them on first run via mirrors.
+  console.log("[exe] slim mode: node/bun/mihomo will be downloaded on first run");
   await buildSlimExe(join(outDir, "9router.exe"));
 } else {
   copyFileSync(process.execPath, join(outDir, "runtime", "node.exe"));
   await ensureBun(join(outDir, "runtime", "bun.exe"));
+  await ensureMihomo(join(outDir, "runtime", "mihomo.exe"));
   await buildSea(join(outDir, "9router.exe"));
 }
 
-// 4. launcher self-update: tag marker inside the zip, tagged exe asset for GitHub releases.
+// 4. launcher self-update: tag marker + a single verified bundle containing 9router.exe
+//    AND its companion scripts, so the exe never drifts from update-and-start.mjs.
 writeFileSync(join(outDir, ".launcher-version"), tag + "\n");
-const launcherAsset = join(PROJECT_ROOT, "product", "9router-launcher-" + tag + ".exe");
-mkdirSync(dirname(launcherAsset), { recursive: true });
-copyFileSync(join(outDir, "9router.exe"), launcherAsset);
-writeFileSync(launcherAsset + ".sha256", createHash("sha256").update(readFileSync(launcherAsset)).digest("hex") + "  " + basename(launcherAsset) + "\n");
-console.log("[exe] launcher asset " + launcherAsset);
+const productDir = dirname(outDir);
+const launcherBundle = join(productDir, "9router-launcher-" + tag + ".zip");
+rmSync(launcherBundle, { force: true });
+await powershell(
+  "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+  "[System.IO.Compression.ZipFile]::CreateFromDirectory('" + outDir + "','" + launcherBundle + "',[System.IO.Compression.CompressionLevel]::Optimal," +
+  "$true)",
+);
+writeFileSync(launcherBundle + ".sha256", createHash("sha256").update(readFileSync(launcherBundle)).digest("hex") + "  " + basename(launcherBundle) + "\n");
+console.log("[exe] launcher bundle " + launcherBundle);
 
 // 5. zip
 if (opts.zip) {
