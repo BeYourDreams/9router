@@ -214,8 +214,9 @@ async function fetchLiveIds(connection) {
 export async function runWatchProviders(settings, nowMs = Date.now()) {
   const cfg = readMaintenanceSchedule(settings).watchProviders;
   if (!cfg.enabled || !isDue(cfg.lastRunAt, cfg.intervalHours, nowMs)) return false;
-  // connections keys are provider ids (UI shows one chip per provider, not per
-  // account); the first active connection of each selected provider does the work.
+  // connections keys are provider/node ids shown as chips in the UI (one per
+  // active provider id or custom compatible node, not per account); the first
+  // active connection of each selected id does the work.
   const selected = new Set(Object.keys(cfg.connections));
   if (selected.size === 0) return false;
 

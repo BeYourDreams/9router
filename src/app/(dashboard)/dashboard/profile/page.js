@@ -9,7 +9,7 @@ import { cn } from "@/shared/utils/cn";
 import { APP_CONFIG } from "@/shared/constants/config";
 import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
-import { AI_PROVIDERS } from "@/shared/constants/providers";
+import { AI_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 
 export default function ProfilePage() {
   const { theme, setTheme, isDark } = useTheme();
@@ -743,24 +743,44 @@ const updateOutboundProxy = async (e) => {
   const [maintenanceBusy, setMaintenanceBusy] = useState("");
 
   useEffect(() => {
-    fetch("/api/providers")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        // Watch list is per provider, not per account: one chip per provider
-        // that has at least one active connection.
-        const seen = new Set();
-        const list = (data?.connections || []).filter((c) => {
-          if (!c || c.isActive === false || !c.provider || seen.has(c.provider)) return false;
-          seen.add(c.provider);
-          return true;
-        });
+    // Watch chips are per provider/node, never per account: one chip per active
+    // provider id (each custom compatible node has its own id). Labels come from
+    // the provider registry or the node catalogue — never from the user-entered
+    // account name on a connection.
+    Promise.all([
+      fetch("/api/providers").then((res) => (res.ok ? res.json() : null)),
+      fetch("/api/provider-nodes").then((res) => (res.ok ? res.json() : null)),
+    ])
+      .then(([data, nd]) => {
+        const nodeNameMap = {};
+        for (const node of nd?.nodes || []) {
+          if (node?.id && node?.name) nodeNameMap[node.id] = node.name;
+        }
+        const byProvider = new Map();
+        for (const c of data?.connections || []) {
+          if (!c || c.isActive === false || !c.provider) continue;
+          // A compatible node can have multiple API-key connections sharing the
+          // same provider id; poll the first active one.
+          if (!byProvider.has(c.provider)) byProvider.set(c.provider, c);
+        }
         // No-auth free providers (opencode, opencode-free-v2) have no connection
         // row but always serve: list them so their catalogue can be watched.
         for (const p of Object.values(AI_PROVIDERS)) {
-          if (!p?.noAuth || p.hidden || !p.modelsFetcher || seen.has(p.id)) continue;
-          seen.add(p.id);
-          list.push({ id: "noauth", provider: p.id, isActive: true });
+          if (!p?.noAuth || p.hidden || !p.modelsFetcher || byProvider.has(p.id)) continue;
+          byProvider.set(p.id, { id: "noauth", provider: p.id, isActive: true });
         }
+        const list = [...byProvider.values()].map((c) => {
+          const known = AI_PROVIDERS[c.provider]?.name || nodeNameMap[c.provider];
+          if (known) return { ...c, watchLabel: known };
+          if (isOpenAICompatibleProvider(c.provider) || isAnthropicCompatibleProvider(c.provider)) {
+            const prefix = c.providerSpecificData?.prefix;
+            const nodeName = c.providerSpecificData?.nodeName;
+            if (nodeName) return { ...c, watchLabel: nodeName };
+            if (prefix) return { ...c, watchLabel: prefix };
+            try { return { ...c, watchLabel: new URL(c.providerSpecificData?.baseUrl || "").hostname || c.provider }; } catch {}
+          }
+          return { ...c, watchLabel: c.provider };
+        });
         setMaintenanceProviders(list);
       })
       .catch(() => {});
@@ -1229,7 +1249,7 @@ const observabilityEnabled = settings.enableObservability === true;
                           }
                         >
                           <span className="material-symbols-outlined text-[13px]">{on ? "check" : "add"}</span>
-                          {AI_PROVIDERS[conn.provider]?.name || conn.name || conn.provider}
+                          {conn.watchLabel}
                         </button>
                       );
                     })}
