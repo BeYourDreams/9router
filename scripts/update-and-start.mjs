@@ -454,7 +454,7 @@ async function start(initialRelease, opts) {
       NEXT_PUBLIC_BASE_URL: process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
       NINEROUTER_ACTIVE_RELEASE_DIR: release.releaseDir,
     };
-    child = spawn(process.execPath, ['custom-server.js'], { cwd: release.releaseDir, env, stdio: 'inherit', windowsHide: true });
+    child = spawn(process.execPath, ['--use-system-ca', 'custom-server.js'], { cwd: release.releaseDir, env, stdio: 'inherit', windowsHide: true });
     return child;
   };
 

@@ -36,7 +36,10 @@ if (RUNTIME_PLATFORM === "win32" && typeof getCACertificates === "function") {
     setDefaultCACertificates(SYSTEM_CA);
   } catch { /* ignore */ }
 }
-const TLS_CONNECT = SYSTEM_CA.length ? { ca: SYSTEM_CA, timeout: 10000 } : { timeout: 10000 };
+// Merging getCACertificates('system') as PEM does not cover all Windows store
+// trust anchors (e.g. cross-signed USERTrust/Sectigo chains). Prefer leaving
+// verification to Node's built-in --use-system-ca support; keep timeout only.
+const TLS_CONNECT = { timeout: 10000 };
 
 export const CLASH_GROUP_NAME = "POOL";
 const CONTROLLER_HOST = "127.0.0.1";

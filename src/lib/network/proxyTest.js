@@ -14,7 +14,9 @@ if (os.platform() === "win32" && typeof getCACertificates === "function") {
     SYSTEM_CA = [...new Set([...getCACertificates("default"), ...getCACertificates("system")])];
   } catch { /* ignore */ }
 }
-const TLS_CONNECT = SYSTEM_CA.length ? { ca: SYSTEM_CA } : {};
+// Leave certificate verification to Node --use-system-ca on Windows; an explicit
+// PEM merge misses some cross-signed Windows store trust anchors.
+const TLS_CONNECT = {};
 
 function getErrorMessage(err) {
   if (!err) return "Unknown error";
