@@ -144,6 +144,64 @@ function assetUrl() {
   return `https://github.com/MetaCubeX/mihomo/releases/download/v${MIHOMO_VERSION}/mihomo-${platform}-${arch}-v${MIHOMO_VERSION}.${ext}`;
 }
 
+// Resolve an upstream mihomo release asset name across mirrors. Guessing the
+// filename can 404 when upstream changes its naming (e.g. go-version suffixes);
+// reading the release API picks a real asset for the current version/arch.
+async function upstreamAssetPath() {
+  const platform = RUNTIME_PLATFORM === "win32" ? "windows" : RUNTIME_PLATFORM;
+  const arch = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : "386";
+  const ext = RUNTIME_PLATFORM === "win32" ? "zip" : "gz";
+  const fallback = path.basename(assetUrl());
+  const apiUrls = [
+    "https://gh-proxy.com/https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/v" + MIHOMO_VERSION,
+    "https://ghproxy.net/https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/v" + MIHOMO_VERSION,
+    "https://api.github.com/repos/MetaCubeX/mihomo/releases/tags/v" + MIHOMO_VERSION,
+  ];
+  for (const apiUrl of apiUrls) {
+    try {
+      const dispatcher = new Agent({ connect: TLS_CONNECT });
+      let r;
+      try {
+        r = await undiciFetch(apiUrl, { signal: AbortSignal.timeout(8000), headers: { "User-Agent": "9router" }, dispatcher });
+      } finally {
+        try { await dispatcher.close(); } catch { /* ignore */ }
+      }
+      if (!r.ok) continue;
+      const d = await r.json();
+      const names = (Array.isArray(d.assets) ? d.assets : []).map((a) => a.name).filter(Boolean);
+      // Prefer the plain versioned asset, then any matching platform/arch build
+      // (upstream adds go-version/v1-v3 suffixes), newest first.
+      const exact = `mihomo-${platform}-${arch}-v${MIHOMO_VERSION}.${ext}`;
+      const candidates = names.filter((n) =>
+        n.startsWith(`mihomo-${platform}-${arch}-`) && n.endsWith(`v${MIHOMO_VERSION}.${ext}`)
+      );
+      const chosen = candidates.includes(exact) ? exact : candidates[0];
+      if (chosen) return chosen;
+    } catch { /* next mirror */ }
+  }
+  return fallback;
+}
+
+// Mirrors-first download of an upstream MetaCubeX/mihomo release asset.
+// A plain github.com/release/download URL often returns 404 (or is blocked) on
+// networks behind a proxy, while gh-proxy.com / ghproxy.net serve the same asset.
+// Try every mirror + every proxy route before giving up so a single 404 never
+// aborts the download.
+async function downloadUpstreamAsset(assetName, { headers = {}, timeoutMs = 60000 } = {}) {
+  const urls = MIHOMO_ASSET_BASES.map((base) => base + "MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/" + assetName);
+  const errors = [];
+  for (const url of urls) {
+    try {
+      const res = await fetchWithProxyFallback(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (res.ok) return { res, url };
+      errors.push(`${res.status} (${url})`);
+    } catch (error) {
+      errors.push(`${error?.message || String(error)} (${url})`);
+    }
+  }
+  throw new Error(`mihomo binary download failed: ${errors.join(" | ")}`);
+}
+
 // Download with fallbacks: explicit proxy -> env proxy -> direct.
 // No hardcoded local proxy: a resident mihomo/FlClash on 127.0.0.1:7890 may
 // break TLS for public URLs and masks the real error. Opt in via
@@ -190,7 +248,7 @@ export async function fetchWithProxyFallback(url, init = {}) {
 // binary out of git history and the standalone tarball, while still working where
 // github.com is blocked. Try the latest 9router release first (mirrors + direct),
 // then fall back to pinned historical release tags that carry the asset.
-const MIHOMO_FALLBACK_TAGS = ["v0.6.5.22", "v0.6.5.21", "v0.6.5.20"];
+const MIHOMO_FALLBACK_TAGS = ["v0.6.5.21"];
 async function fetchReleaseAsset(name) {
   const apiUrls = [
     "https://gh-proxy.com/https://api.github.com/repos/" + RELEASE_REPO + "/releases/latest",
@@ -304,28 +362,15 @@ async function ensureBinary() {
       // time out on some networks — then read the exe straight out of the ZIP
       // with a minimal local-header reader (no external unzip binary needed).
       console.warn(`[clashCore] release asset download failed (${releaseError?.message || releaseError}), falling back to upstream mihomo zip`);
-      const upstreamZipUrl = assetUrl();
-      let zipRes = null;
-      let zipError = null;
-      for (const base of MIHOMO_ASSET_BASES) {
-        const url = base + "MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/" + path.basename(upstreamZipUrl);
-        try {
-          const res = await fetchWithProxyFallback(url);
-          if (res.ok) { zipRes = res; break; }
-          zipError = new Error(`mihomo binary download failed: ${res.status}`);
-        } catch (error) {
-          zipError = error;
-        }
-      }
-      if (!zipRes) throw zipError || new Error("mihomo binary download failed");
+      const upstreamAsset = await upstreamAssetPath();
+      const { res: zipRes } = await downloadUpstreamAsset(upstreamAsset);
       const out = extractExeFromZip(Buffer.from(await zipRes.arrayBuffer()));
       await fs.promises.writeFile(BIN_PATH, out);
       return BIN_PATH;
     }
   }
-  // Non-Windows: upstream mihomo release .gz (with proxy/env/direct fallbacks).
-  const res = await fetchWithProxyFallback(assetUrl());
-  if (!res.ok) throw new Error(`mihomo binary download failed: ${res.status}`);
+  // Non-Windows: upstream mihomo release .gz (mirrors-first, proxy/env/direct fallbacks).
+  const { res } = await downloadUpstreamAsset(path.basename(assetUrl()));
   const out = gunzipSync(Buffer.from(await res.arrayBuffer()));
   await fs.promises.writeFile(BIN_PATH, out);
   fs.chmodSync(BIN_PATH, 0o755);
@@ -544,7 +589,10 @@ async function controllerFetch(path, init = {}) {
   const url = `http://${CONTROLLER_HOST}:${controllerPort()}${path}`;
   const headers = { "Content-Type": "application/json", Authorization: `Bearer ${CONTROLLER_SECRET}` };
   const res = await fetch(url, { ...init, headers });
-  if (!res.ok) throw new Error(`controller ${init.method || "GET"} ${path} failed: ${res.status}`);
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`controller ${init.method || "GET"} ${path} failed: ${res.status}${detail ? ` (${detail.slice(0, 200)})` : ""}`);
+  }
   if (res.status === 204) return null;
   return res.json();
 }

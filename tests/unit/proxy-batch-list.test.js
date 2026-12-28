@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
-import { parseProxyListText } from "../../src/lib/proxyListFetcher.js";
+import { describe, it, expect, vi } from "vitest";
+import { parseProxyListText, parseProxiesFromJson, refreshProxyList, getDiscoveredProxyCandidates } from "../../src/lib/proxyListFetcher.js";
 import { isClashSubscriptionPool } from "../../src/lib/clashScheduler.js";
+import * as localDb from "../../src/lib/localDb.js";
+import * as proxyTest from "../../src/lib/network/proxyTest.js";
+import * as models from "@/models";
 
 describe("batch proxy list parsing", () => {
   it("parses JSON free proxy lists and skips unsupported SOCKS entries", () => {
@@ -21,5 +24,45 @@ describe("batch proxy list parsing", () => {
     expect(isClashSubscriptionPool({ type: "clash" })).toBe(true);
     expect(isClashSubscriptionPool({ type: "subscription" })).toBe(true);
     expect(isClashSubscriptionPool({ type: "http" })).toBe(false);
+  });
+
+  it("names parsed proxies by address instead of random proxy-* ids", () => {
+    const out = parseProxiesFromJson([{ ip: "1.2.3.4", port: 8080, protocol: "http" }]);
+    expect(out[0].name).toBe("list-1.2.3.4_8080");
+  });
+
+  it("refreshProxyList keeps discovered proxies in memory without creating pool rows", async () => {
+    vi.spyOn(localDb, "getSettings").mockResolvedValue({
+      proxyListUrls: ["https://example.com/list.json"],
+      proxyMaxLatencyMs: 3000,
+    });
+    vi.spyOn(proxyTest, "testProxyUrl").mockImplementation(async ({ proxyUrl }) => ({
+      ok: proxyUrl === "http://1.2.3.4:8080",
+      status: 200,
+      elapsedMs: 120,
+    }));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      text: async () => JSON.stringify([
+        { ip: "1.2.3.4", port: 8080, protocol: "http" },
+        { ip: "5.6.7.8", port: 1080, protocol: "socks5" },
+      ]),
+    });
+    try {
+      const res = await refreshProxyList();
+      expect(res.created).toBe(0);
+      expect(res.active).toBe(1);
+      expect(res.proxies[0].name).toBe("list-1.2.3.4_8080");
+      expect(getDiscoveredProxyCandidates()).toEqual([
+        expect.objectContaining({ proxyUrl: "http://1.2.3.4:8080", ok: true }),
+      ]);
+      expect(models.createProxyPool).not.toHaveBeenCalled();
+      expect(models.updateProxyPool).not.toHaveBeenCalled();
+      expect(models.getProxyPools).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+      vi.restoreAllMocks();
+    }
   });
 });

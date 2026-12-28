@@ -174,6 +174,9 @@ export async function POST(request, { params }) {
         const settings = await (await import("@/lib/localDb")).getSettings();
         const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
         await ensureClashCore(subscriptions);
+        // Core restarts create a fresh controller instance; load the persisted
+        // provider files first so the node-delay probe sees them.
+        await Promise.all(clashPools.map((pool) => reloadClashProvider(pool.id)));
         for (const pool of clashPools) {
           try {
             await refreshClashProvider(pool.id, pool.proxyUrl, { timeoutMs: 20000 });
