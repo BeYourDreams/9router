@@ -12,8 +12,8 @@
 // Every number is env-overridable — these are defaults, not a ceiling you can
 // only raise by editing this file:
 //   NINEROUTER_BUILD_HEAP_MB   per-process V8 heap cap (default: auto, see below)
-//   NINEROUTER_BUILD_JOBS      parallelism/worker cap (default: all physical cores,
-//                              also capped by free RAM to avoid paging)
+//   NINEROUTER_BUILD_JOBS      parallelism/worker cap (default: 1, avoids Turbopack
+//                              PostCSS worker process exhaustion / OOM on CI)
 //
 // `node <next-cli>` (scripts/spawn.mjs) instead of `npx next` for the same
 // reason every other child here is shell-free — see that file's header.
@@ -22,41 +22,21 @@
 // webpackBuildWorker — this project builds with Turbopack, they don't apply.
 
 import { cpus, freemem, totalmem } from "node:os";
-import { execSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+
 import { run, runNext } from "./spawn.mjs";
 import { resolveDistDir, wantsSandbox, withoutSandbox } from "./dist-dir.mjs";
 import { portOccupied } from "./build-state.mjs";
 import { DEFAULT_PORT, resolvePort } from "./server-port.mjs";
 import { copyStandaloneAssets } from "./copy-standalone-assets.mjs";
 
-const HEAP_CAP_MB = 8192;
+const HEAP_CAP_MB = 4096;
 const HEAP_FLOOR_MB = 2048; // ponytail: min 2GB heap; swap allowed on tight hosts. Upgrade: NINEROUTER_BUILD_HEAP_MB.
+const DEFAULT_JOBS = 1;     // Turbopack spawns PostCSS/worker processes; 1 job keeps CI predictable.
 // Defaults prefer no paging; swap-backed builds are allowed when RAM is tight.
 // Set NINEROUTER_BUILD_HEAP_MB / NINEROUTER_BUILD_JOBS to override.
 
-function getPhysicalCoreCount(logicalCount) {
-  try {
-    if (process.platform === "win32") {
-      const out = execSync(
-        'powershell -NoProfile -Command "(Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum"',
-        { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 }
-      ).toString().trim();
-      const n = Number.parseInt(out, 10);
-      if (Number.isFinite(n) && n > 0) return Math.min(n, logicalCount);
-    } else {
-      try {
-        const out = execSync("getconf _NPROCESSORS_ONLN 2>/dev/null || nproc", { stdio: ["ignore","pipe","ignore"], timeout: 3000 }).toString().trim();
-        const n = Number.parseInt(out, 10);
-        if (Number.isFinite(n) && n > 0) return Math.min(n, logicalCount);
-      } catch {}
-    }
-  } catch {}
-  return logicalCount;
-}
 
-/** Caps for the build child env. Pure — unit-tested. */
-export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCount = cpus().length, freeMemBytes = freemem()) {
+export function buildLimits(env = process.env, memoryBytes = totalmem(), _coreCount = cpus().length, freeMemBytes = freemem()) {
   const heapFromEnv = Number.parseInt(env.NINEROUTER_BUILD_HEAP_MB, 10);
   const jobsFromEnv = Number.parseInt(env.NINEROUTER_BUILD_JOBS, 10);
   const totalBudgetMb = Math.floor(memoryBytes / 1024 / 1024 * 0.4);
@@ -70,10 +50,7 @@ export function buildLimits(env = process.env, memoryBytes = totalmem(), coreCou
   if (Number.isFinite(jobsFromEnv) && jobsFromEnv > 0) {
     jobs = jobsFromEnv;
   } else {
-    const physicalCores = getPhysicalCoreCount(coreCount);
-    // ~4GB/job plus 1.5GB reserve; prefer no paging over parallelism.
-    const memJobs = Math.max(1, Math.floor((freeMemBytes - 1.5 * 1024 ** 3) / (4 * 1024 ** 3)));
-    jobs = Math.max(1, Math.min(physicalCores, memJobs));
+    jobs = DEFAULT_JOBS;
   }
   return { heapMb, jobs };
 }

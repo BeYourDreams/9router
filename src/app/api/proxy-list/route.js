@@ -40,7 +40,8 @@ export async function GET(request) {
       configuredActive: settings.proxyListEnabled !== false,
       strictProxy: settings.proxyListStrictProxy === true,
       urls:
-        ? settings.proxyListUrls : DEFAULT_PROXY_LIST_URLS,
+        Array.isArray(settings.proxyListUrls) && settings.proxyListUrls.length > 0
+          ? settings.proxyListUrls : DEFAULT_PROXY_LIST_URLS,
       refreshIntervalHours: settings.proxyListRefreshIntervalHours ?? 0.5,
       probeLimit: settings.proxyListProbeLimit ?? 100,
       maxLatencyMs: maxMs,

@@ -70,6 +70,8 @@ jobs:
       - name: Build standalone
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+          NINEROUTER_BUILD_HEAP_MB: "3072"
+          NINEROUTER_BUILD_JOBS: "1"
         run: npm run build
 
       - name: Copy runtime files omitted by tracing

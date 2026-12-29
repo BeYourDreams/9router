@@ -30,6 +30,8 @@ RUN npm install \
 
 COPY . ./
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NINEROUTER_BUILD_HEAP_MB=3072
+ENV NINEROUTER_BUILD_JOBS=1
 RUN npm run build
 
 # https://github.com/decolua/9router/issues/5245

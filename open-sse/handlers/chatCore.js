@@ -440,10 +440,12 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     strictProxy: credentials?.providerSpecificData?.strictProxy === true,
     clashNodeAdvance: credentials?.providerSpecificData?.clashNodeAdvance || null,
     proxyListFallbackUrls:
-      ? credentials.providerSpecificData.proxyListFallbackUrls : [],
+      Array.isArray(credentials?.providerSpecificData?.proxyListFallbackUrls)
+        ? credentials.providerSpecificData.proxyListFallbackUrls : [],
     connectionProxyAlternates:
-      ? credentials.providerSpecificData.connectionProxyAlternates
-      : [],
+      Array.isArray(credentials?.providerSpecificData?.connectionProxyAlternates)
+        ? credentials.providerSpecificData.connectionProxyAlternates
+        : [],
   };
 
   if (proxyOptions.vercelRelayUrl) {
