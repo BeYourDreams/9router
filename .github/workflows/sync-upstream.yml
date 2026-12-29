@@ -1,0 +1,128 @@
+name: Sync upstream code
+
+# Automatically merge decolua/9router updates into this fork when they apply
+# cleanly. On conflicts: do NOT merge or push; open/update an issue with the
+# conflicting files and the commands to finish the merge manually.
+# Histories are unrelated, so merges use --allow-unrelated-histories.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          if ! git remote get-url upstream >/dev/null 2>&1; then
+            git remote add upstream https://github.com/decolua/9router.git
+          else
+            git remote set-url upstream https://github.com/decolua/9router.git
+          fi
+          git fetch --no-tags upstream master
+
+      - name: Prepare clean merge (or detect conflicts)
+        id: prep
+        run: |
+          set -uo pipefail
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "status=up-to-date" >> "$GITHUB_OUTPUT"
+            echo "Upstream already merged; nothing to do."
+            exit 0
+          fi
+
+          # Compute the 2-parent merge in-memory; no checkout changes.
+          merge_out="$(git merge-tree --write-tree --allow-unrelated-histories HEAD upstream/master 2>&1)"
+          merge_status=$?
+          if [ "$merge_status" -ne 0 ]; then
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+            echo "upstream_sha=$(git rev-parse upstream/master)" >> "$GITHUB_OUTPUT"
+            echo "$merge_out" | grep -E "^CONFLICT .*Merge conflict in " | sed -E "s/^CONFLICT .*Merge conflict in //" | sort -u > conflict-files.txt
+            echo "::warning::Upstream merge conflicts; nothing was merged or pushed. Manual merge required."
+            exit 0
+          fi
+
+          tree="$(echo "$merge_out" | head -n 1 | tr -d " ")"
+          upstream_sha="$(git rev-parse upstream/master)"
+          subject="$(git log -1 --format=%s upstream/master)"
+          msg="merge: sync upstream/master ($subject)"
+          commit="$(git commit-tree "$tree" -p HEAD -p upstream/master -m "$msg" -m "Upstream commit: $upstream_sha" -m "Upstream URL: https://github.com/decolua/9router/commit/$upstream_sha" -m "Auto-merged by sync-upstream (no conflicts). Review before merging.")"
+          {
+            echo "status=ready"
+            echo "commit=$commit"
+          } >> "$GITHUB_OUTPUT"
+          echo "Clean 2-parent merge prepared: $commit"
+
+      - name: Push clean merge to master
+        if: steps.prep.outputs.status == 'ready'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ steps.prep.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git push origin "${COMMIT}:refs/heads/master"
+          echo "Merged upstream cleanly into master: ${COMMIT:0:7}" >> "$GITHUB_STEP_SUMMARY"
+          # Close the pending manual-action issue, if one is open.
+          open_issue="$(gh issue list --state open --limit 100 --search 'in:title "Upstream sync needs manual merge"' --json number --jq '.[0].number // empty')"
+          if [ -n "$open_issue" ]; then
+            gh issue close "$open_issue" --comment "Upstream synced cleanly into master (${COMMIT:0:7}); manual merge no longer needed."
+          fi
+
+      - name: Report conflicts / manual action required
+        if: steps.prep.outputs.status == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_SHA: ${{ steps.prep.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          short="${UPSTREAM_SHA:0:7}"
+          title="Upstream sync needs manual merge"
+          export TITLE="$title"
+          {
+            echo "## Upstream sync skipped: merge conflicts"
+            echo
+            echo "Nothing was merged or pushed. Resolve manually:"
+            echo
+            echo '```bash'
+            echo "git fetch upstream master"
+            echo "git checkout master"
+            echo "git merge --allow-unrelated-histories upstream/master"
+            echo "# Resolve conflicts, then:"
+            echo "git add . && git commit"
+            echo "git push origin master"
+            echo '```'
+            echo
+            echo "Conflicting files:"
+            sed "s/^/- /" conflict-files.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          existing="$(gh issue list --state all --limit 100 --search 'in:title "Upstream sync needs manual merge"' --json number,title,state --jq '.[] | select(.title == env.TITLE) | "\(.number):\(.state)"' | head -n 1)"
+          body="$(cat "$GITHUB_STEP_SUMMARY")"
+          if [ -n "$existing" ]; then
+            num="${existing%%:*}"
+            state="${existing##*:}"
+            gh issue edit "$num" --body "${body}"
+            if [ "$state" = "CLOSED" ]; then
+              gh issue reopen "$num" --comment "Upstream ${short} still conflicts; manual merge required."
+            fi
+            echo "Updated manual-action issue #${num}"
+          else
+            url="$(gh issue create --title "${title}" --body "${body}")"
+            echo "Created manual-action issue: ${url}"
+          fi
