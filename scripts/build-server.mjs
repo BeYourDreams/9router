@@ -22,6 +22,7 @@
 // webpackBuildWorker — this project builds with Turbopack, they don't apply.
 
 import { cpus, freemem, totalmem } from "node:os";
+import { fileURLToPath } from "node:url";
 
 import { run, runNext } from "./spawn.mjs";
 import { resolveDistDir, wantsSandbox, withoutSandbox } from "./dist-dir.mjs";
