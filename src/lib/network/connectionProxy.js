@@ -7,8 +7,28 @@ function normalizeString(value) {
 
 // Sentinel for the direct (no-proxy) lane in round rotation.
 export const DIRECT_POOL_ID = "__none__";
+// Virtual pool id for the standalone proxy-list egress (persisted in proxyListEntries).
+export const PROXY_LIST_POOL_ID = "__proxy_list__";
 
 const lastSuccessPoolIds = new Map(); // providerId → pool id of last successful proxied request
+
+// Walk persisted proxy-list entries in latency order, starting with the fastest
+// alive address. Returns the ordered list of usable proxy URLs.
+export function createProxyListEgressConfig(entries) {
+  const alive = (entries || [])
+    .filter((e) => e && e.alive === true && Number.isFinite(e.latencyMs))
+    .sort((a, b) => a.latencyMs - b.latencyMs);
+  let idx = 1;
+  return {
+    tunnelUrl: alive.length ? alive[0].proxyUrl : null,
+    nodeOrder: alive.map((e) => e.proxyUrl),
+    advance: async () => {
+      if (idx >= alive.length) return false;
+      idx += 1;
+      return true;
+    },
+  };
+}
 
 /** Remember the pool that served a successful proxied request (direct is ignored). */
 export function rememberProxyPoolSuccess(providerId, poolId) {
@@ -30,8 +50,14 @@ export async function filterUsableProxyPoolIds(pools) {
   } catch {}
   const out = [];
   for (const pool of pools || []) {
-    if (!pool?.id || !normalizeString(pool.proxyUrl)) continue;
+    if (!pool?.id || (pool.id !== PROXY_LIST_POOL_ID && !normalizeString(pool.proxyUrl))) continue;
     if (pool.type === "subscription" || pool.type === "json") continue; // config source, not a direct egress
+    if (pool.id === PROXY_LIST_POOL_ID) {
+      const { getAliveProxyListEntries } = await import("@/lib/localDb");
+      const entries = await getAliveProxyListEntries(maxMs);
+      if (entries.length > 0) out.push(pool.id);
+      continue;
+    }
     if (Number.isFinite(pool.latencyMs) && pool.latencyMs >= maxMs) continue;
     if (pool.type === "clash" || pool.type === "subscription") {
       const { getClashEgressConfig } = await import("@/lib/network/clashCore");
@@ -84,6 +110,17 @@ function normalizeLegacyProxy(providerSpecificData = {}) {
 
 export function proxyConfigFromPool(proxyPool) {
   if (!proxyPool || proxyPool.isActive !== true) return null;
+  if (proxyPool.id === PROXY_LIST_POOL_ID) {
+    return {
+      source: "proxyList",
+      proxyPoolId: proxyPool.id,
+      proxyPool,
+      connectionProxyEnabled: false,
+      connectionProxyUrl: "",
+      connectionNoProxy: "",
+      strictProxy: proxyPool.strictProxy === true,
+    };
+  }
   // Clash pools egress through the core tunnel resolved in
   // resolveConnectionProxyConfig; their proxyUrl is a subscription, not a proxy.
   if (proxyPool.type === "clash" || proxyPool.type === "subscription") return null;
@@ -154,11 +191,31 @@ export async function resolveConnectionProxyConfig(
       const isValidPool =
         proxyPool &&
         proxyPool.isActive === true &&
-        proxyUrl;
+        (proxyUrl || proxyPool.id === PROXY_LIST_POOL_ID);
 
       poolStrictProxy = proxyPool?.strictProxy === true;
 
       if (isValidPool) {
+        // Standalone proxy list: resolve the fastest alive persisted entry, with
+        // a latency-ordered advance closure for failover (same contract as clash).
+        if (proxyPool.id === PROXY_LIST_POOL_ID) {
+          const { getAliveProxyListEntries, getSettings } = await import("@/lib/localDb");
+          const cfg = await getSettings();
+          const n = Number(cfg?.proxyMaxLatencyMs);
+          const maxMs = Number.isFinite(n) && n > 0 ? n : 3000;
+          const entries = await getAliveProxyListEntries(maxMs);
+          const egress = createProxyListEgressConfig(entries);
+          return {
+            source: "pool",
+            proxyPoolId: proxyPool.id,
+            proxyPool,
+            connectionProxyEnabled: egress.tunnelUrl ? true : false,
+            connectionProxyUrl: egress.tunnelUrl || "",
+            connectionNoProxy: normalizeString(proxyPool.noProxy),
+            strictProxy: proxyPool.strictProxy === true || cfg.proxyListStrictProxy === true,
+            proxyListFallbackUrls: egress.nodeOrder.slice(1),
+          };
+        }
         // Clash subscription pools egress through the managed mihomo core
         // tunnel; the node advance closure walks the latency-sorted,
         // alive-only node list on network failure. A subscription URL is not

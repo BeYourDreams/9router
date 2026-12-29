@@ -43,6 +43,10 @@ function normalizeFormData(data = {}) {
 
 export default function ProxyPoolsPage() {
   const [proxyPools, setProxyPools] = useState([]);
+  const [proxyList, setProxyList] = useState(null);
+  const [proxyListUrlInput, setProxyListUrlInput] = useState("");
+  const [proxyListBusy, setProxyListBusy] = useState(false);
+  const [showProxyListEntries, setShowProxyListEntries] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showFormModal, setShowFormModal] = useState(false);
   const [showBatchImportModal, setShowBatchImportModal] = useState(false);
@@ -74,7 +78,8 @@ export default function ProxyPoolsPage() {
   const selectionAnchorRef = useRef(null);
   const notify = useNotificationStore();
   const visiblePools = useMemo(() => filterProxyPools(proxyPools, statusFilter), [proxyPools, statusFilter]);
-  const selectedIds = getVisibleProxyPoolSelection(visiblePools, selectedPoolIds);
+  const selectableVisiblePools = useMemo(() => visiblePools.filter((p) => p.id !== "__proxy_list__"), [visiblePools]);
+  const selectedIds = getVisibleProxyPoolSelection(selectableVisiblePools, selectedPoolIds);
   const visiblePoolsRef = useRef([]);
   useEffect(() => { visiblePoolsRef.current = visiblePools; }, [visiblePools]);
 
@@ -90,6 +95,15 @@ export default function ProxyPoolsPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showRelayMenu]);
 
+  const fetchProxyList = useCallback(async () => {
+    try {
+      const res = await fetch("/api/proxy-list", { cache: "no-store" });
+      if (res.ok) setProxyList(await res.json());
+    } catch (error) {
+      console.log("Error fetching proxy list:", error);
+    }
+  }, []);
+
   const fetchProxyPools = useCallback(async () => {
     try {
       const res = await fetch("/api/proxy-pools?includeUsage=true", { cache: "no-store" });
@@ -102,11 +116,56 @@ export default function ProxyPoolsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    await fetchProxyList();
+  }, [fetchProxyList]);
 
   useEffect(() => {
     fetchProxyPools();
   }, [fetchProxyPools]);
+
+  const proxyListAction = async (payload) => {
+    setProxyListBusy(true);
+    try {
+      const res = await fetch("/api/proxy-list", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify.error(data.error || "Proxy list action failed");
+        return;
+      }
+      setProxyList(data);
+      setProxyListUrlInput("");
+      notify.success("Proxy list refreshed");
+    } catch (error) {
+      console.log("Error updating proxy list:", error);
+      notify.error("Proxy list action failed");
+    } finally {
+      setProxyListBusy(false);
+    }
+  };
+
+  const patchProxyList = async (patch) => {
+    try {
+      const res = await fetch("/api/proxy-list", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify.error(data.error || "Failed to update proxy list");
+        return;
+      }
+      setProxyList(data);
+      await fetchProxyPools();
+    } catch (error) {
+      console.log("Error patching proxy list:", error);
+      notify.error("Failed to update proxy list");
+    }
+  };
 
   const resetForm = () => {
     setEditingProxyPool(null);
@@ -273,14 +332,14 @@ export default function ProxyPoolsPage() {
     }
   };
 
-  const allSelected = visiblePools.length > 0 && selectedIds.length === visiblePools.length;
+  const allSelected = selectableVisiblePools.length > 0 && selectedIds.length === selectableVisiblePools.length;
   const toggleSelect = (id, checked, shiftKey) => {
     const anchorId = selectionAnchorRef.current;
-    setSelectedIds(prev => updateProxyPoolSelection(visiblePools, prev, { id, checked, shiftKey, anchorId }));
+    setSelectedIds(prev => updateProxyPoolSelection(selectableVisiblePools, prev, { id, checked, shiftKey, anchorId }));
     selectionAnchorRef.current = id;
   };
-  const toggleSelectAll = () => {
-    setSelectedIds(allSelected ? [] : visiblePools.map(pool => pool.id));
+  const toggleSelectAll = (pools = selectableVisiblePools) => {
+    setSelectedIds(allSelected ? [] : pools.map(pool => pool.id));
     selectionAnchorRef.current = null;
   };
   const clearSelection = () => {
@@ -289,7 +348,8 @@ export default function ProxyPoolsPage() {
   };
 
   const bulkSetActive = async (isActive) => {
-    const targets = selectedIds.length > 0 ? selectedIds : visiblePools.map((p) => p.id);
+    const targets = (selectedIds.length > 0 ? selectedIds : visiblePools.map((p) => p.id))
+      .filter((id) => id !== "__proxy_list__");
     if (targets.length === 0) return;
     setBulkBusy(true);
     try {
@@ -312,13 +372,14 @@ export default function ProxyPoolsPage() {
   };
 
   const bulkDelete = async () => {
-    if (selectedIds.length === 0) return;
+    const deletable = selectedIds.filter((id) => id !== "__proxy_list__");
+    if (deletable.length === 0) return;
     setConfirmState({
       title: "Delete Proxy Pools",
       message: `Delete ${selectedIds.length} proxy pool(s)?`,
       onConfirm: async () => {
         // A pending test can change a pool's status while confirmation is open.
-        const targets = getVisibleProxyPoolSelection(visiblePoolsRef.current, selectedIds);
+        const targets = getVisibleProxyPoolSelection(visiblePoolsRef.current, deletable);
         setConfirmState(null);
         setBulkBusy(true);
         try {
@@ -342,9 +403,9 @@ export default function ProxyPoolsPage() {
   };
 
   const handleHealthCheck = async () => {
-    const targets = selectedIds.length > 0
+    const targets = (selectedIds.length > 0
       ? visiblePools.filter((p) => selectedIds.includes(p.id))
-      : visiblePools;
+      : visiblePools).filter((p) => p.id !== "__proxy_list__");
     if (targets.length === 0) return;
     setHealthChecking(true);
     setHealthProgress({ current: 0, total: targets.length });
@@ -764,6 +825,139 @@ export default function ProxyPoolsPage() {
       </div>
 
       <Card>
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-semibold">Proxy List</h2>
+                <Badge variant="success" size="sm" dot>
+                  {proxyList ? `${proxyList.aliveCount ?? 0} alive / ${proxyList.totalCount ?? 0} tested` : "loading"}
+                </Badge>
+                {proxyList?.strictProxy && <Badge variant="default" size="sm">strict</Badge>}
+              </div>
+              <p className="text-xs text-text-muted mt-1">
+                Standalone list, auto-refreshed every {proxyList?.refreshIntervalHours ?? 0.5}h with latency tests. Select &quot;Proxy List (auto refresh)&quot; in any provider&apos;s proxy pool to rotate through alive addresses by latency.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
+                Active
+                <Toggle
+                  size="sm"
+                  checked={proxyList?.configuredActive !== false}
+                  onChange={() => patchProxyList({ isActive: proxyList?.configuredActive === false })}
+                  disabled={proxyListBusy}
+                />
+              </label>
+              <Button size="sm" variant="secondary" onClick={() => proxyListAction({ action: "refresh" })} disabled={proxyListBusy}>
+                {proxyListBusy ? "Refreshing..." : "Refresh Now"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => setShowProxyListEntries((cur) => !cur)}
+                className="text-xs text-primary hover:underline"
+                title="Show persisted proxy list addresses and latencies"
+              >
+                {showProxyListEntries ? "hide addresses" : "show addresses"}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="url"
+              value={proxyListUrlInput}
+              onChange={(e) => setProxyListUrlInput(e.target.value)}
+              placeholder="https://example.com/proxies.json or .txt"
+              className="min-w-[240px] flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-text-main"
+            />
+            <Button size="sm" onClick={() => proxyListAction({ action: "addUrl", url: proxyListUrlInput.trim() })} disabled={proxyListBusy || !proxyListUrlInput.trim()}>
+              Add Source
+            </Button>
+          </div>
+
+          {(proxyList?.urls || []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {proxyList.urls.map((url) => (
+                <span key={url} className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-text-muted max-w-full">
+                  <span className="truncate max-w-[320px]" title={url}>{url}</span>
+                  <button
+                    type="button"
+                    onClick={() => proxyListAction({ action: "removeUrl", url })}
+                    disabled={proxyListBusy}
+                    className="text-text-muted hover:text-red-500"
+                    title="Remove source"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
+            <label className="flex items-center gap-1.5">
+              Max latency (ms)
+              <input
+                type="number"
+                min="100"
+                step="100"
+                defaultValue={proxyList?.maxLatencyMs ?? 3000}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0 && v !== proxyList?.maxLatencyMs) patchProxyList({ proxyMaxLatencyMs: v });
+                }}
+                className="w-20 rounded-lg border border-border bg-background px-2 py-1 text-xs text-text-main"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              Refresh (h)
+              <input
+                type="number"
+                min="0.1"
+                step="0.1"
+                defaultValue={proxyList?.refreshIntervalHours ?? 0.5}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0 && v !== proxyList?.refreshIntervalHours) patchProxyList({ proxyListRefreshIntervalHours: v });
+                }}
+                className="w-16 rounded-lg border border-border bg-background px-2 py-1 text-xs text-text-main"
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              Probe limit
+              <input
+                type="number"
+                min="1"
+                max="500"
+                defaultValue={proxyList?.probeLimit ?? 100}
+                onBlur={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0 && v !== proxyList?.probeLimit) patchProxyList({ proxyListProbeLimit: v });
+                }}
+                className="w-16 rounded-lg border border-border bg-background px-2 py-1 text-xs text-text-main"
+              />
+            </label>
+          </div>
+
+          {showProxyListEntries && Array.isArray(proxyList?.entries) && (
+            <div className="max-h-48 overflow-auto rounded border border-black/5 dark:border-white/10">
+              {proxyList.entries.length === 0 ? (
+                <p className="p-3 text-xs text-text-muted">No addresses discovered yet.</p>
+              ) : proxyList.entries.slice(0, 100).map((entry) => (
+                <div key={entry.proxyUrl} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
+                  <span className="truncate text-text-main" title={entry.proxyUrl}>{entry.proxyUrl}</span>
+                  <span className={entry.alive ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
+                    {formatLatency(entry.latencyMs)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 text-xs text-text-muted">
             Status
@@ -779,12 +973,12 @@ export default function ProxyPoolsPage() {
               <option value="disabled">Disabled</option>
             </select>
           </label>
-          {visiblePools.length > 0 && (
+          {selectableVisiblePools.length > 0 && (
             <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
               <input
                 type="checkbox"
                 checked={allSelected}
-                onChange={toggleSelectAll}
+                onChange={() => toggleSelectAll()}
                 disabled={bulkBusy || healthChecking}
                 className="size-4 rounded border-black/20 dark:border-white/20"
               />
@@ -846,14 +1040,16 @@ export default function ProxyPoolsPage() {
             {visiblePools.map((pool) => (
               <div key={pool.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(pool.id)}
-                    onChange={(event) => toggleSelect(pool.id, event.target.checked, event.nativeEvent.shiftKey === true)}
-                    disabled={bulkBusy || healthChecking}
-                    aria-label={`Select ${pool.name}`}
-                    className="mt-1 size-4 shrink-0 rounded border-black/20 dark:border-white/20"
-                  />
+                  {pool.id !== "__proxy_list__" && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(pool.id)}
+                      onChange={(event) => toggleSelect(pool.id, event.target.checked, event.nativeEvent.shiftKey === true)}
+                      disabled={bulkBusy || healthChecking}
+                      aria-label={`Select ${pool.name}`}
+                      className="mt-1 size-4 shrink-0 rounded border-black/20 dark:border-white/20"
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="min-w-0 max-w-full truncate text-sm font-medium sm:max-w-[18rem]">{pool.name}</p>
@@ -875,10 +1071,13 @@ export default function ProxyPoolsPage() {
                     {pool.type === "netlify" && (
                       <Badge variant="default" size="sm">netlify relay</Badge>
                     )}
+                    {pool.type === "proxyList" && (
+                      <Badge variant="default" size="sm">auto proxy list</Badge>
+                    )}
                     {pool.type === "clash" || pool.type === "subscription" ? (
                       <Badge variant="default" size="sm">clash subscription</Badge>
                     ) : null}
-                    {pool.type !== "clash" && pool.type !== "subscription" && isBatchAddressPool(pool) && (
+                    {pool.type !== "proxyList" && pool.type !== "clash" && pool.type !== "subscription" && isBatchAddressPool(pool) && (
                       <Badge variant="default" size="sm">proxy list</Badge>
                     )}
                     <Badge variant="default" size="sm">
@@ -886,7 +1085,17 @@ export default function ProxyPoolsPage() {
                     </Badge>
                   </div>
                   <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
-                  {isBatchAddressPool(pool) && (
+                  {pool.type === "proxyList" ? (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedNodesId((cur) => cur === pool.id ? null : pool.id)}
+                      className="text-xs text-primary hover:underline mt-1"
+                      title="Show fetched proxy addresses and latencies"
+                    >
+                      {proxyList ? `${proxyList.aliveCount ?? 0}/${proxyList.totalCount ?? 0} proxies alive` + (proxyList.egressOrder?.[0] ? ` · fastest via ${proxyList.egressOrder[0]}` : "") : "Proxy list addresses"}
+                      {" · "}{expandedNodesId === pool.id ? "hide" : "show"}
+                    </button>
+                  ) : isBatchAddressPool(pool) && (
                     <button
                       type="button"
                       onClick={() => setExpandedNodesId((cur) => cur === pool.id ? null : pool.id)}
@@ -904,6 +1113,18 @@ export default function ProxyPoolsPage() {
                           : "Proxy list addresses (test to load)")}
                       {" · "}{expandedNodesId === pool.id ? "hide" : "show"}
                     </button>
+                  )}
+                  {expandedNodesId === pool.id && pool.type === "proxyList" && Array.isArray(proxyList?.entries) && (
+                    <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
+                      {proxyList.entries.map((entry) => (
+                        <div key={entry.proxyUrl} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] border-b last:border-b-0 border-black/5 dark:border-white/10">
+                          <span className="truncate text-text-main" title={entry.proxyUrl}>{entry.proxyUrl}</span>
+                          <span className={entry.alive ? "text-emerald-600 dark:text-emerald-400 shrink-0" : "text-red-500 shrink-0"}>
+                            {formatLatency(entry.latencyMs)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                   {expandedNodesId === pool.id && (pool.type === "clash" || pool.type === "subscription") && Array.isArray(pool.nodes) && pool.nodes.length > 0 && (
                     <div className="mt-1 max-h-40 overflow-auto rounded border border-black/5 dark:border-white/10">
@@ -933,7 +1154,7 @@ export default function ProxyPoolsPage() {
                     <p className="text-xs text-text-muted truncate">No proxy: {pool.noProxy}</p>
                   ) : null}
                   <p className="text-[11px] text-text-muted mt-1">
-                    Last tested: {formatDateTime(pool.lastTestedAt)}
+                    Last tested: {formatDateTime(pool.type === "proxyList" ? proxyList?.lastRefreshedAt : pool.lastTestedAt)}
                     {pool.lastError ? ` · ${pool.lastError}` : ""}
                   </p>
                   </div>
@@ -942,10 +1163,11 @@ export default function ProxyPoolsPage() {
                 <div className="flex items-center justify-end gap-1">
                   <Toggle
                     size="sm"
-                    checked={pool.isActive === true}
-                    onChange={() => handleToggleActive(pool)}
+                    checked={pool.type === "proxyList" ? (proxyList?.configuredActive !== false) : pool.isActive === true}
+                    onChange={() => pool.type === "proxyList" ? patchProxyList({ isActive: proxyList?.configuredActive === false }) : handleToggleActive(pool)}
                     title={pool.isActive ? "Disable" : "Enable"}
                   />
+                  {pool.type !== "proxyList" && (
                   <button
                     onClick={() => handleTest(pool.id)}
                     className="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary"
@@ -959,6 +1181,8 @@ export default function ProxyPoolsPage() {
                       {testingId === pool.id ? "progress_activity" : "science"}
                     </span>
                   </button>
+                  )}
+                  {pool.type !== "proxyList" && (
                   <button
                     onClick={() => openEditModal(pool)}
                     className="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary"
@@ -966,6 +1190,8 @@ export default function ProxyPoolsPage() {
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
                   </button>
+                  )}
+                  {pool.type !== "proxyList" && (
                   <button
                     onClick={() => handleDelete(pool)}
                     className="p-2 rounded hover:bg-red-500/10 text-red-500"
@@ -973,6 +1199,7 @@ export default function ProxyPoolsPage() {
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
                   </button>
+                  )}
                 </div>
               </div>
             ))}

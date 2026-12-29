@@ -1,20 +1,25 @@
-// Background fetcher for free proxy list JSON sources (proxyscrape / proxifly).
-// - Configurable via settings.proxyListUrls and settings.proxyListRefreshIntervalHours
-// - Periodically downloads each URL, parses the proxy entries, and latency-tests them
-//   (only < proxyMaxLatencyMs remain active). Discovered proxies are exposed as
-//   ephemeral egress candidates, NOT persisted as proxy pool rows.
-import { getSettings, updateSettings } from "@/lib/localDb.js";
+// Background fetcher for free proxy list JSON/TXT sources (proxyscrape / proxifly).
+// - Configurable via settings.proxyListUrls, settings.proxyListRefreshIntervalHours,
+//   settings.proxyListProbeLimit and settings.proxyMaxLatencyMs
+// - Periodically downloads each URL, parses the proxy entries, and latency-tests
+//   them. Discovered addresses are persisted in the standalone proxyListEntries
+//   table with lastTestedAt/latencyMs/alive, NOT as proxyPools rows.
+// - Egress resolution reads alive entries in latency order and walks them on
+//   proxy failure, mirroring Clash subscription node failover.
+import { getSettings, updateSettings, getProxyListEntries, getAliveProxyListEntries, replaceProxyListEntries } from "@/lib/localDb.js";
 import { testProxyUrl } from "@/lib/network/proxyTest.js";
 
-const DEFAULT_REFRESH_HOURS = 6;
+const DEFAULT_REFRESH_HOURS = 0.5;
 const DEFAULT_MAX_LATENCY_MS = 3000;
+const DEFAULT_PROBE_LIMIT = 100;
+const PROBE_CONCURRENCY = 10;
 const PROXY_LIST_URLS_KEY = "proxyListUrls";
 const REFRESH_HOURS_KEY = "proxyListRefreshIntervalHours";
-const PROBE_CONCURRENCY = 10;
+const PROBE_LIMIT_KEY = "proxyListProbeLimit";
 
 // globalThis: instrumentation and API routes can load this module under different
-// specifiers; a shared guard prevents overlapping refresh passes and holds the
-// latest discovered candidates in memory.
+// specifiers; a shared guard prevents overlapping refresh passes.
+const g = (globalThis.__9rProxyList ??= { running: false });
 
 // The two free proxy list JSON sources requested by the user
 export const DEFAULT_PROXY_LIST_URLS = [
@@ -33,6 +38,10 @@ function maxLatencyMs(settings) {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_MAX_LATENCY_MS;
 }
 
+function probeLimit(settings) {
+  const n = Number(settings?.[PROBE_LIMIT_KEY]);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 500) : DEFAULT_PROBE_LIMIT;
+}
 
 export function parseProxiesFromJson(jsonData) {
   if (!jsonData || typeof jsonData !== "object") return [];
@@ -53,7 +62,7 @@ export function parseProxiesFromJson(jsonData) {
     proxies.push({
       proxyUrl,
       name: p.name || `list-${proxyUrl.replace(/^[a-z]+:\/\//i, "").replace(/[^a-zA-Z0-9_.-]/g, "_")}`,
-      noProxy: p.noProxy || "",
+      noProxy: "",
       type: "http",
     });
   }
@@ -123,66 +132,94 @@ export async function testProxyLatency(proxyUrl, maxMs) {
     : { ok: false, elapsedMs: result.elapsedMs ?? null };
 }
 
-// Discovered (latency-tested) proxy addresses from the latest pass. Kept in memory
-// so free-list candidates never pollute the user's proxy-pool list.
-const g = (globalThis.__9rProxyList ??= { running: false, candidates: [] });
-
+/** Persisted discovered candidates (alive first, fastest first). */
 export function getDiscoveredProxyCandidates() {
-  return g.candidates || [];
+  return getProxyListEntries();
+}
+
+export async function getUsableProxyListCandidates(settings = null) {
+  const cfg = settings || await getSettings();
+  return getAliveProxyListEntries(maxLatencyMs(cfg));
+}
+
+// Add a source URL to settings and trigger a refresh.
+export async function addProxyListUrl(url) {
+  const normalized = String(url || "").trim();
+  if (!normalized) return { added: false };
+  const settings = await getSettings();
+  const urls = Array.isArray(settings[PROXY_LIST_URLS_KEY]) ? settings[PROXY_LIST_URLS_KEY] : [];
+  if (urls.includes(normalized)) return { added: false, urls };
+  const next = [...urls, normalized];
+  await updateSettings({ [PROXY_LIST_URLS_KEY]: next });
+  return { added: true, urls: next };
+}
+
+export async function removeProxyListUrl(url) {
+  const normalized = String(url || "").trim();
+  const settings = await getSettings();
+  const urls = Array.isArray(settings[PROXY_LIST_URLS_KEY]) ? settings[PROXY_LIST_URLS_KEY] : [];
+  const next = urls.filter((u) => u !== normalized);
+  if (next.length === urls.length) return { removed: false, urls };
+  await updateSettings({ [PROXY_LIST_URLS_KEY]: next });
+  return { removed: true, urls: next };
 }
 
 export async function refreshProxyList() {
-  if (g.running) return { skipped: true, created: 0, active: 0, proxies: [] };
+  if (g.running) return { skipped: true, created: 0, active: 0, probes: [], entries: await getProxyListEntries() };
   g.running = true;
   try {
-  const settings = await getSettings();
-  const urls = await ensureProxyListUrlsInSettings();
-  const maxMs = maxLatencyMs(settings);
+    const settings = await getSettings();
+    const urls = await ensureProxyListUrlsInSettings();
+    const maxMs = maxLatencyMs(settings);
+    const limit = probeLimit(settings);
 
-  let allProxies = [];
-  for (const url of urls) {
-    try {
-      const list = await fetchAndParseProxies(url);
-      if (list?.length) allProxies = allProxies.concat(list);
-    } catch (error) {
-      console.error(`[ProxyListFetcher] Failed to fetch ${url}:`, error?.message || error);
+    let allProxies = [];
+    for (const url of urls) {
+      try {
+        const list = await fetchAndParseProxies(url);
+        if (list?.length) {
+          allProxies = allProxies.concat(list.map((p) => ({ ...p, sourceUrl: url })));
+        }
+      } catch (error) {
+        console.error(`[ProxyListFetcher] Failed to fetch ${url}:`, error?.message || error);
+      }
     }
-  }
-  if (allProxies.length === 0) {
-    g.candidates = [];
-    return { created: 0, active: 0, proxies: [] };
-  }
+    if (allProxies.length === 0) {
+      const entries = await replaceProxyListEntries([]);
+      return { created: 0, active: 0, probes: [], entries };
+    }
 
-  // Deduplicate by proxyUrl
-  const seen = new Set();
-  const uniqueProxies = allProxies.filter((p) => {
-    if (seen.has(p.proxyUrl)) return false;
-    seen.add(p.proxyUrl);
-    return true;
-  });
-  const results = { created: 0, active: 0, proxies: [] };
-
-  // Bound concurrent probes so a large free list does not open thousands of sockets.
-  const concurrency = PROBE_CONCURRENCY;
-  // Cap a scheduled pass to the first 100 unique addresses per source set: a
-  // public free list can contain thousands of dead endpoints, which would hold
-  // the scheduler busy for minutes on every run.
-  const targets = uniqueProxies.slice(0, 100);
-  let active = 0;
-  for (let i = 0; i < targets.length; i += concurrency) {
-    const batch = targets.slice(i, i + concurrency);
-    const entries = await Promise.all(batch.map(async (proxy) => {
-      const { ok, elapsedMs } = await testProxyLatency(proxy.proxyUrl, maxMs);
-      if (ok) active++;
-      return { proxyUrl: proxy.proxyUrl, name: proxy.name, latencyMs: elapsedMs, ok };
-    }));
-    results.proxies.push(...entries);
-  }
-  g.candidates = results.proxies.filter((p) => p.ok);
-  results.created = 0;
-  results.active = active;
-  console.log(`[ProxyListFetcher] created=0 active=${active} maxLatency=${maxMs}ms sources=${urls.length}`);
-  return results;
+    // Deduplicate by proxyUrl
+    const seen = new Set();
+    const uniqueProxies = allProxies.filter((p) => {
+      if (seen.has(p.proxyUrl)) return false;
+      seen.add(p.proxyUrl);
+      return true;
+    });
+    // Cap probes so a public free list with thousands of dead endpoints never
+    // wedges the scheduler or the event loop.
+    const targets = uniqueProxies.slice(0, limit);
+    const testedAt = new Date().toISOString();
+    const probes = [];
+    for (let i = 0; i < targets.length; i += PROBE_CONCURRENCY) {
+      const batch = targets.slice(i, i + PROBE_CONCURRENCY);
+      const entries = await Promise.all(batch.map(async (proxy) => {
+        const { ok, elapsedMs } = await testProxyLatency(proxy.proxyUrl, maxMs);
+        return {
+          proxyUrl: proxy.proxyUrl,
+          name: proxy.name,
+          sourceUrl: proxy.sourceUrl,
+          latencyMs: elapsedMs,
+          alive: ok,
+          lastTestedAt: testedAt,
+        };
+      }));
+      probes.push(...entries);
+    }
+    const entries = await replaceProxyListEntries(probes);
+    const active = probes.filter((p) => p.alive).length;
+    console.log(`[ProxyListFetcher] created=0 active=${active} probes=${probes.length} maxLatency=${maxMs}ms sources=${urls.length}`);
+    return { created: 0, active, probes, entries };
   } finally {
     g.running = false;
   }

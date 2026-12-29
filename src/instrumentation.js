@@ -34,7 +34,8 @@ export async function register() {
     // latency tests (persisted for latency-ordered egress failover).
     const { startClashSchedulers } = await import("@/lib/clashScheduler.js");
     startClashSchedulers();
-    // Free proxy list scheduler: every 6 hours download and register http proxy pools
+    // Proxy list scheduler: periodic download + latency test persisted in the
+    // standalone proxyListEntries table (used by latency-ordered egress failover).
     const { startProxyListScheduler } = await import("@/lib/proxyListFetcher.js");
     startProxyListScheduler();
     // Combo rotation reset / provider catalogue watch: interval-gated, persisted

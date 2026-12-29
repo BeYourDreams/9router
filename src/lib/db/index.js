@@ -53,6 +53,12 @@ export {
   createProxyPool, updateProxyPool, deleteProxyPool,
 } from "./repos/proxyPoolsRepo.js";
 
+// Standalone proxy list entries
+export {
+  getProxyListEntries, getAliveProxyListEntries,
+  replaceProxyListEntries, clearProxyListEntries,
+} from "./repos/proxyListEntriesRepo.js";
+
 // API keys
 export {
   getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey, getApiKeyPeriodUsage,
@@ -103,6 +109,7 @@ export async function exportDb() {
     providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
+    proxyListEntries: db.all(`SELECT * FROM proxyListEntries`).map((r) => ({ proxyUrl: r.proxyUrl, name: r.name, sourceUrl: r.sourceUrl || "", latencyMs: r.latencyMs == null ? null : Number(r.latencyMs), alive: r.alive === 1, lastTestedAt: r.lastTestedAt || null, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, note: r.note || null, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow) })),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
@@ -201,6 +208,14 @@ function upsertPayload(db, payload) {
       [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
     );
   }
+  for (const e of payload.proxyListEntries || []) {
+    if (!e?.proxyUrl) continue;
+    const now = new Date().toISOString();
+    db.run(
+      `INSERT OR REPLACE INTO proxyListEntries(proxyUrl, name, sourceUrl, latencyMs, alive, lastTestedAt, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+      [e.proxyUrl, e.name || e.proxyUrl, e.sourceUrl || "", Number.isFinite(e.latencyMs) ? e.latencyMs : null, e.alive ? 1 : 0, e.lastTestedAt || now, e.createdAt || now, e.updatedAt || now]
+    );
+  }
   for (const k of payload.apiKeys || []) {
     // Per-key access: a backup without `access` (older version) restores
     // unrestricted, exactly as before; a malformed `access` is refused.
@@ -250,6 +265,7 @@ export async function importDb(payload) {
     db.run(`DELETE FROM providerConnections`);
     db.run(`DELETE FROM providerNodes`);
     db.run(`DELETE FROM proxyPools`);
+    db.run(`DELETE FROM proxyListEntries`);
     db.run(`DELETE FROM apiKeys`);
     db.run(`DELETE FROM combos`);
     db.run(`DELETE FROM kv WHERE scope IN ('modelAliases', 'customModels', 'mitmAlias', 'pricing', 'disabledModels', 'providerModels')`);
@@ -278,6 +294,14 @@ export async function importDb(payload) {
       db.run(
         `INSERT OR REPLACE INTO proxyPools(id, isActive, testStatus, data, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?)`,
         [id, isActive === false ? 0 : 1, testStatus || "unknown", stringifyJson(rest), createdAt || new Date().toISOString(), updatedAt || new Date().toISOString()]
+      );
+    }
+    for (const e of payload.proxyListEntries || []) {
+      if (!e?.proxyUrl) continue;
+      const now = new Date().toISOString();
+      db.run(
+        `INSERT OR REPLACE INTO proxyListEntries(proxyUrl, name, sourceUrl, latencyMs, alive, lastTestedAt, createdAt, updatedAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+        [e.proxyUrl, e.name || e.proxyUrl, e.sourceUrl || "", Number.isFinite(e.latencyMs) ? e.latencyMs : null, e.alive ? 1 : 0, e.lastTestedAt || now, e.createdAt || now, e.updatedAt || now]
       );
     }
     for (const k of payload.apiKeys || []) {

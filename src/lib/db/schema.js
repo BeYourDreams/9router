@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -73,6 +73,25 @@ export const TABLES = {
     indexes: [
       "CREATE INDEX IF NOT EXISTS idx_pp_active ON proxyPools(isActive)",
       "CREATE INDEX IF NOT EXISTS idx_pp_status ON proxyPools(testStatus)",
+    ],
+  },
+  // Standalone proxy-list discovery table: addresses fetched from
+  // settings.proxyListUrls, latency-tested on schedule and persisted here.
+  // Kept separate from proxyPools so public free lists never create one pool
+  // row per address.
+  proxyListEntries: {
+    columns: {
+      proxyUrl: "TEXT PRIMARY KEY",
+      name: "TEXT",
+      sourceUrl: "TEXT",
+      latencyMs: "REAL",
+      alive: "INTEGER DEFAULT 0",
+      lastTestedAt: "TEXT",
+      createdAt: "TEXT NOT NULL",
+      updatedAt: "TEXT NOT NULL",
+    },
+    indexes: [
+      "CREATE INDEX IF NOT EXISTS idx_ple_alive_latency ON proxyListEntries(alive, latencyMs)",
     ],
   },
   apiKeys: {

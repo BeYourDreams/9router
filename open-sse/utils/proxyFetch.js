@@ -550,17 +550,33 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     try {
       return await fetchWithTlsFallback(url, options, proxyUrl, forceFreshSocket);
     } catch (proxyError) {
-      // Clash subscription pool: walk the latency-sorted alive node list,
-      // switching the mihomo selector and replaying the request until one
-      // node answers. Bodies that cannot be replayed stop at the first error.
+      // Clash subscription pool / standalone proxy list: walk the latency-sorted
+      // alive egress list (switching the mihomo selector for Clash, swapping the
+      // proxy URL for proxy-list) and replay the request until one answers.
+      // Bodies that cannot be replayed stop at the first error.
       let lastError = proxyError;
-      if (typeof proxyOptions?.clashNodeAdvance === "function" && isBodyReplaySafe(options.body)) {
+      let activeProxyUrl = proxyUrl;
+      const canClashAdvance = typeof proxyOptions?.clashNodeAdvance === "function";
+      const listFallbacks = Array.isArray(proxyOptions?.proxyListFallbackUrls)
+        ? proxyOptions.proxyListFallbackUrls : [];
+      let listIdx = 0;
+      const canAdvance = canClashAdvance || listFallbacks.length > 0;
+      if (canAdvance && isBodyReplaySafe(options.body)) {
         while (!options.signal?.aborted) {
-          let advanced = false;
-          try { advanced = await proxyOptions.clashNodeAdvance(); } catch { advanced = false; }
-          if (!advanced) break;
+          let nextUrl = null;
           try {
-            return await fetchWithTlsFallback(url, options, proxyUrl, true);
+            if (canClashAdvance) {
+              const advanced = await proxyOptions.clashNodeAdvance();
+              if (!advanced) break;
+              nextUrl = proxyUrl;
+            } else {
+              if (listIdx >= listFallbacks.length) break;
+              nextUrl = listFallbacks[listIdx++];
+            }
+          } catch { break; }
+          activeProxyUrl = nextUrl;
+          try {
+            return await fetchWithTlsFallback(url, options, activeProxyUrl, true);
           } catch (err) {
             lastError = err;
             if (!isBodyReplaySafe(options.body) || options.signal?.aborted) break;

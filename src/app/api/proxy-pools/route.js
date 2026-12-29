@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createProxyPool, getProviderConnections, getProxyPools } from "@/models";
+import { createProxyPool, getProviderConnections, getProxyPools, getSettings } from "@/models";
+import { PROXY_LIST_POOL_ID } from "@/lib/network/connectionProxy";
 
 function toBoolean(value) {
   if (value === "true") return true;
@@ -66,6 +67,27 @@ export async function GET(request) {
     }
 
     const proxyPools = await getProxyPools(filter);
+    // Include the standalone proxy list as a selectable virtual pool row
+    // (never persisted into proxyPools).
+    const settings = await getSettings();
+    const { getAliveProxyListEntries } = await import("@/models");
+    const alive = await getAliveProxyListEntries(settings.proxyMaxLatencyMs || 3000);
+    const proxyListEnabled = settings.proxyListEnabled !== false && alive.length > 0;
+    if (isActive === undefined || isActive === proxyListEnabled) {
+      proxyPools.push({
+        id: PROXY_LIST_POOL_ID,
+        name: "Proxy List (auto refresh)",
+        proxyUrl: "proxy-list://auto",
+        noProxy: "",
+        type: "proxyList",
+        isActive: proxyListEnabled,
+        strictProxy: settings.proxyListStrictProxy === true,
+        testStatus: alive.length > 0 ? "active" : "error",
+        createdAt: null,
+        updatedAt: null,
+        virtual: true,
+      });
+    }
 
     if (!includeUsage) {
       return NextResponse.json({ proxyPools });
@@ -96,9 +118,13 @@ export async function POST(request) {
       return NextResponse.json({ error: normalized.error }, { status: 400 });
     }
 
+    if (normalized.proxyUrl === PROXY_LIST_POOL_ID || normalized.type === "proxyList") {
+      return NextResponse.json({ error: "Proxy List is managed automatically" }, { status: 400 });
+    }
+
     const proxyPool = await createProxyPool(normalized);
 
-    // Clash subscriptions need the managed core running: start it and run the
+    // Clash subscriptions
     // first sync/test cycle in the background (never block the create call).
     if (proxyPool.type === "clash") {
       import("@/lib/clashScheduler")

@@ -51,7 +51,10 @@ const DEFAULT_SETTINGS = {
   // Proxy pool scheduled fetching (hours)
   clashRefreshIntervalHours: 0.5,
   clashTestIntervalHours: 0.5,
-  proxyListRefreshIntervalHours: 6,
+  proxyListRefreshIntervalHours: 0.5,
+  proxyListProbeLimit: 100,
+  proxyListEnabled: true,
+  proxyListStrictProxy: false,
   proxyMaxLatencyMs: 3000,
   proxyListUrls: [
     "https://cdn.jsdelivr.net/gh/proxyscrape/free-proxy-list@main/proxies/all/data.json",

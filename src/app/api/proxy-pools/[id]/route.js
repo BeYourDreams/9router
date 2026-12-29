@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { PROXY_LIST_POOL_ID } from "@/lib/network/connectionProxy";
 import {
   deleteProxyPool,
   getProviderConnections,
@@ -55,6 +56,21 @@ function countBoundConnections(connections = [], proxyPoolId) {
 export async function GET(request, { params }) {
   try {
     const { id } = await params;
+    if (id === PROXY_LIST_POOL_ID) {
+      const { getSettings, getAliveProxyListEntries } = await import("@/models");
+      const settings = await getSettings();
+      const alive = await getAliveProxyListEntries(settings.proxyMaxLatencyMs || 3000);
+      return NextResponse.json({ proxyPool: {
+        id: PROXY_LIST_POOL_ID,
+        name: "Proxy List (auto refresh)",
+        proxyUrl: "proxy-list://auto",
+        type: "proxyList",
+        isActive: settings.proxyListEnabled !== false && alive.length > 0,
+        strictProxy: settings.proxyListStrictProxy === true,
+        testStatus: alive.length > 0 ? "active" : "error",
+        virtual: true,
+      } });
+    }
     const proxyPool = await getProxyPoolById(id);
 
     if (!proxyPool) {
@@ -72,6 +88,26 @@ export async function GET(request, { params }) {
 export async function PUT(request, { params }) {
   try {
     const { id } = await params;
+    if (id === PROXY_LIST_POOL_ID) {
+      const body = await request.json().catch(() => ({}));
+      const { getSettings, updateSettings } = await import("@/models");
+      const updates = {};
+      if (Object.prototype.hasOwnProperty.call(body, "isActive")) updates.proxyListEnabled = body.isActive === true;
+      if (Object.prototype.hasOwnProperty.call(body, "strictProxy")) updates.proxyListStrictProxy = body.strictProxy === true;
+      await updateSettings(updates);
+      const settings = await getSettings();
+      const alive = await (await import("@/models")).getAliveProxyListEntries(settings.proxyMaxLatencyMs || 3000);
+      return NextResponse.json({ proxyPool: {
+        id: PROXY_LIST_POOL_ID,
+        name: "Proxy List (auto refresh)",
+        proxyUrl: "proxy-list://auto",
+        type: "proxyList",
+        isActive: settings.proxyListEnabled !== false && alive.length > 0,
+        strictProxy: settings.proxyListStrictProxy === true,
+        testStatus: alive.length > 0 ? "active" : "error",
+        virtual: true,
+      } });
+    }
     const existing = await getProxyPoolById(id);
 
     if (!existing) {
@@ -97,6 +133,9 @@ export async function PUT(request, { params }) {
 export async function DELETE(request, { params }) {
   try {
     const { id } = await params;
+    if (id === PROXY_LIST_POOL_ID) {
+      return NextResponse.json({ error: "Proxy List is managed automatically" }, { status: 400 });
+    }
     const existing = await getProxyPoolById(id);
 
     if (!existing) {

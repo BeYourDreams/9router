@@ -148,6 +148,21 @@ async function testVercelRelay(relayUrl, timeoutMs = 10000, bodyTestUrl = "", ex
 export async function POST(request, { params }) {
   try {
     const { id } = await params;
+    if (id === "__proxy_list__") {
+      const { refreshProxyList } = await import("@/lib/proxyListFetcher");
+      const result = await refreshProxyList();
+      const now = new Date().toISOString();
+      return NextResponse.json({
+        ok: result.active > 0,
+        status: 200,
+        elapsedMs: 0,
+        via: "proxyList",
+        created: 0,
+        active: result.active,
+        testedAt: now,
+        proxies: (result.entries || []).map((e) => ({ proxyUrl: e.proxyUrl, name: e.name, latencyMs: e.latencyMs, ok: e.alive })),
+      });
+    }
     const proxyPool = await getProxyPoolById(id);
 
     if (!proxyPool) {
