@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { getSettings, updateSettings, getProxyListEntries, getAliveProxyListEntries } from "@/lib/localDb";
 import {
-  DEFAULT_PROXY_LIST_URLS,
-  refreshProxyList,
   addProxyListUrl,
   removeProxyListUrl,
   parseProxyListText,
+  triggerProxyListRefresh,
+  invalidateProxyListRefresh,
+  isProxyListRefreshing,
 } from "@/lib/proxyListFetcher";
 import { PROXY_LIST_POOL_ID, createProxyListEgressConfig } from "@/lib/network/connectionProxy";
 
@@ -39,11 +40,9 @@ export async function GET(request) {
       isActive: enabled,
       configuredActive: settings.proxyListEnabled !== false,
       strictProxy: settings.proxyListStrictProxy === true,
-      urls:
-        Array.isArray(settings.proxyListUrls) && settings.proxyListUrls.length > 0
-          ? settings.proxyListUrls : DEFAULT_PROXY_LIST_URLS,
+      urls: Array.isArray(settings.proxyListUrls) ? settings.proxyListUrls : [],
+      refreshing: isProxyListRefreshing(),
       refreshIntervalHours: settings.proxyListRefreshIntervalHours ?? 0.5,
-      probeLimit: settings.proxyListProbeLimit ?? 100,
       maxLatencyMs: maxMs,
       lastRefreshedAt: alive[0]?.lastTestedAt || null,
       aliveCount: alive.length,
@@ -67,22 +66,31 @@ export async function POST(request) {
       const url = String(body?.url || "").trim();
       if (!url) return NextResponse.json({ error: "URL is required" }, { status: 400 });
       try { new URL(url); } catch { return NextResponse.json({ error: "Invalid URL" }, { status: 400 }); }
-      // Validate the source is parseable before persisting it.
-      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      // Quick connectivity/parse check before persisting; full probing then runs async.
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!res.ok) return NextResponse.json({ error: `HTTP ${res.status}` }, { status: 400 });
       if (parseProxyListText(await res.text()).length === 0) {
         return NextResponse.json({ error: "No proxies found at URL" }, { status: 400 });
       }
       await addProxyListUrl(url);
-      await refreshProxyList();
+      const generation = invalidateProxyListRefresh();
+      triggerProxyListRefresh({ generation }).catch(() => {});
     } else if (action === "removeUrl") {
       await removeProxyListUrl(body?.url);
-      await refreshProxyList();
+      const generation = invalidateProxyListRefresh();
+      // Removing the last source must clear entries immediately and never re-seed defaults.
+      const settings = await getSettings();
+      if (!Array.isArray(settings.proxyListUrls) || settings.proxyListUrls.length === 0) {
+        const { clearProxyListEntries } = await import("@/lib/localDb");
+        await clearProxyListEntries();
+      } else {
+        triggerProxyListRefresh({ generation }).catch(() => {});
+      }
     } else if (action === "clear") {
       const { clearProxyListEntries } = await import("@/lib/localDb");
       await clearProxyListEntries();
     } else {
-      await refreshProxyList();
+      await triggerProxyListRefresh({ wait: true });
     }
 
     return await GET(request);
@@ -108,11 +116,6 @@ export async function PATCH(request) {
       if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ error: "Invalid refresh interval" }, { status: 400 });
       updates.proxyListRefreshIntervalHours = n;
     }
-    if (Object.prototype.hasOwnProperty.call(body, "proxyListProbeLimit")) {
-      const n = Number(body.proxyListProbeLimit);
-      if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ error: "Invalid probe limit" }, { status: 400 });
-      updates.proxyListProbeLimit = Math.min(Math.floor(n), 500);
-    }
     if (Object.prototype.hasOwnProperty.call(body, "proxyMaxLatencyMs")) {
       const n = Number(body.proxyMaxLatencyMs);
       if (!Number.isFinite(n) || n <= 0) return NextResponse.json({ error: "Invalid max latency" }, { status: 400 });
@@ -125,12 +128,21 @@ export async function PATCH(request) {
       updates.proxyListStrictProxy = body.strictProxy === true;
     }
     if (Object.keys(updates).length > 0) await updateSettings(updates);
-    if (updates.proxyListRefreshIntervalHours || updates.proxyListUrls || updates.proxyListProbeLimit || updates.proxyMaxLatencyMs) {
+    const generation = invalidateProxyListRefresh();
+    if (updates.proxyListRefreshIntervalHours !== undefined || updates.proxyListUrls !== undefined) {
       const { configureProxyListScheduler } = await import("@/lib/proxyListFetcher");
       await configureProxyListScheduler(await getSettings());
     }
-    if (updates.proxyListUrls || updates.proxyListProbeLimit || updates.proxyMaxLatencyMs) {
-      await refreshProxyList();
+    if (updates.proxyListUrls) {
+      const settings = await getSettings();
+      if (!settings.proxyListUrls.length) {
+        const { clearProxyListEntries } = await import("@/lib/localDb");
+        await clearProxyListEntries();
+      } else {
+        triggerProxyListRefresh({ generation }).catch(() => {});
+      }
+    } else if (updates.proxyMaxLatencyMs !== undefined) {
+      triggerProxyListRefresh({ generation }).catch(() => {});
     }
     return await GET(request);
   } catch (error) {

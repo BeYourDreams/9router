@@ -149,8 +149,8 @@ export async function POST(request, { params }) {
   try {
     const { id } = await params;
     if (id === "__proxy_list__") {
-      const { refreshProxyList } = await import("@/lib/proxyListFetcher");
-      const result = await refreshProxyList();
+      const { triggerProxyListRefresh } = await import("@/lib/proxyListFetcher");
+      const result = await triggerProxyListRefresh({ wait: true });
       const now = new Date().toISOString();
       return NextResponse.json({
         ok: result.active > 0,
@@ -248,19 +248,25 @@ export async function POST(request, { params }) {
       const settings = await getSettings();
       const maxMs = Number(settings?.proxyMaxLatencyMs) > 0 ? Number(settings.proxyMaxLatencyMs) : 3000;
       const list = await fetchAndParseProxies(proxyPool.proxyUrl);
-      // Cap the probe to the first 50 entries: a public free list can carry
-      // thousands of dead addresses and would otherwise wedge the test button
-      // for minutes while holding the event loop busy.
-      const targets = list.slice(0, 50);
-      const proxies = [];
-      for (let i = 0; i < targets.length; i += 10) {
-        const batch = targets.slice(i, i + 10);
-        const results = await Promise.all(batch.map(async (p) => {
-          const { ok, latencyMs } = await testProxyLatency(p.proxyUrl, Math.min(maxMs, 3000));
-          return { proxyUrl: p.proxyUrl, name: p.name, latencyMs, ok };
-        }));
-        proxies.push(...results);
-      }
+      // Probe every unique address concurrently with a bounded worker pool;
+      // no artificial count cap, no serial 10-at-a-time batch stalls.
+      const seen = new Set();
+      const targets = list.filter((p) => {
+        if (seen.has(p.proxyUrl)) return false;
+        seen.add(p.proxyUrl);
+        return true;
+      });
+      const CONCURRENCY = 40;
+      let cursor = 0;
+      const proxies = new Array(targets.length);
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, targets.length) }, async () => {
+        while (cursor < targets.length) {
+          const i = cursor++;
+          const p = targets[i];
+          const { ok, elapsedMs } = await testProxyLatency(p.proxyUrl, maxMs);
+          proxies[i] = { proxyUrl: p.proxyUrl, name: p.name, latencyMs: elapsedMs, ok };
+        }
+      }));
       const active = proxies.filter((p) => p.ok).length;
       await updateProxyPool(id, {
         lastTestedAt: now,

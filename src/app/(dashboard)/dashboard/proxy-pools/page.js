@@ -123,6 +123,14 @@ export default function ProxyPoolsPage() {
     fetchProxyPools();
   }, [fetchProxyPools]);
 
+  // Background probes finish asynchronously; poll while refreshing so the
+  // alive/total counts and address latencies settle without blocking the UI.
+  useEffect(() => {
+    if (!proxyList?.refreshing) return undefined;
+    const timer = setInterval(() => { fetchProxyList(); }, 1500);
+    return () => clearInterval(timer);
+  }, [proxyList?.refreshing, fetchProxyList]);
+
   const proxyListAction = async (payload) => {
     setProxyListBusy(true);
     try {
@@ -137,8 +145,16 @@ export default function ProxyPoolsPage() {
         return;
       }
       setProxyList(data);
-      setProxyListUrlInput("");
-      notify.success("Proxy list refreshed");
+      if (payload?.action === "addUrl") setProxyListUrlInput("");
+      const message = payload?.action === "addUrl"
+        ? "Source added, probing in background"
+        : payload?.action === "removeUrl"
+          ? "Source removed"
+          : payload?.action === "clear"
+            ? "Proxy list cleared"
+            : "Proxy list refreshed";
+      notify.success(message);
+      if (data.refreshing) fetchProxyList();
     } catch (error) {
       console.log("Error updating proxy list:", error);
       notify.error("Proxy list action failed");
@@ -833,6 +849,7 @@ export default function ProxyPoolsPage() {
                 <Badge variant="success" size="sm" dot>
                   {proxyList ? `${proxyList.aliveCount ?? 0} alive / ${proxyList.totalCount ?? 0} tested` : "loading"}
                 </Badge>
+                {proxyList?.refreshing && <Badge variant="default" size="sm">probing...</Badge>}
                 {proxyList?.strictProxy && <Badge variant="default" size="sm">strict</Badge>}
               </div>
               <p className="text-xs text-text-muted mt-1">
@@ -920,20 +937,6 @@ export default function ProxyPoolsPage() {
                 onBlur={(e) => {
                   const v = Number(e.target.value);
                   if (Number.isFinite(v) && v > 0 && v !== proxyList?.refreshIntervalHours) patchProxyList({ proxyListRefreshIntervalHours: v });
-                }}
-                className="w-16 rounded-lg border border-border bg-background px-2 py-1 text-xs text-text-main"
-              />
-            </label>
-            <label className="flex items-center gap-1.5">
-              Probe limit
-              <input
-                type="number"
-                min="1"
-                max="500"
-                defaultValue={proxyList?.probeLimit ?? 100}
-                onBlur={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v > 0 && v !== proxyList?.probeLimit) patchProxyList({ proxyListProbeLimit: v });
                 }}
                 className="w-16 rounded-lg border border-border bg-background px-2 py-1 text-xs text-text-main"
               />

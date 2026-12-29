@@ -131,7 +131,6 @@ export async function PATCH(request) {
       Object.prototype.hasOwnProperty.call(body, "clashRefreshIntervalHours") ||
       Object.prototype.hasOwnProperty.call(body, "clashTestIntervalHours") ||
       Object.prototype.hasOwnProperty.call(body, "proxyListRefreshIntervalHours") ||
-      Object.prototype.hasOwnProperty.call(body, "proxyListProbeLimit") ||
       Object.prototype.hasOwnProperty.call(body, "proxyMaxLatencyMs") ||
       Object.prototype.hasOwnProperty.call(body, "proxyListUrls")
     ) {

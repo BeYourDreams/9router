@@ -4,6 +4,8 @@ import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
 const DEFAULT_HEADROOM_URL = process.env.HEADROOM_URL || "http://localhost:8787";
 
+const PROXY_LIST_URLS_KEY = "proxyListUrls";
+
 const DEFAULT_SETTINGS = {
   cloudEnabled: false,
   tunnelEnabled: false,
@@ -52,7 +54,6 @@ const DEFAULT_SETTINGS = {
   clashRefreshIntervalHours: 0.5,
   clashTestIntervalHours: 0.5,
   proxyListRefreshIntervalHours: 0.5,
-  proxyListProbeLimit: 100,
   proxyListEnabled: true,
   proxyListStrictProxy: false,
   proxyMaxLatencyMs: 3000,
@@ -166,6 +167,12 @@ export function mergeWithDefaults(raw) {
       }
     }
   }
+  // Legacy installations created before explicit source management keep the
+  // built-in defaults only once; once a user clears/removes all sources, an
+  // empty array must stay empty (never resurrect the default URLs).
+  if (!Array.isArray(merged[PROXY_LIST_URLS_KEY])) {
+    merged[PROXY_LIST_URLS_KEY] = DEFAULT_SETTINGS[PROXY_LIST_URLS_KEY];
+  }
   if (merged.capacityAdapter && typeof merged.capacityAdapter === "object") {
     for (const capKey of Object.keys(merged.capacityAdapter)) {
       const entry = merged.capacityAdapter[capKey];
@@ -198,19 +205,22 @@ export async function getSettings() {
   return mergeWithDefaults(raw);
 }
 
-// Atomic read-merge-write inside transaction (prevents losing concurrent updates)
+// Atomic read-merge-write inside transaction (prevents losing concurrent updates).
+// `updates` may be a patch object or a function of the current raw settings,
+// which lets callers do read-modify-write (e.g. URL list add/remove) atomically.
 export async function updateSettings(updates) {
   const db = await getAdapter();
   let next;
   db.transaction(function () {
     const row = db.get(`SELECT data FROM settings WHERE id = 1`);
     const current = row ? parseJson(row.data, {}) : {};
-    next = { ...current, ...updates };
+    const patch = typeof updates === "function" ? updates(current) : updates;
+    next = { ...current, ...(patch || {}) };
     // Legacy clients edit only the active preset's system text, never its pairs.
-    if (typeof updates.customPrompt === "string" && !updates.customPromptConfig) {
+    if (typeof patch?.customPrompt === "string" && !patch?.customPromptConfig) {
       const config = current.customPromptConfig;
       const active = config?.presets?.find(p => p.name === config.active);
-      if (active) active.system = updates.customPrompt;
+      if (active) active.system = patch.customPrompt;
       else next.customPromptConfig = legacyPromptConfig(updates.customPrompt);
     }
     if (next.customPromptConfig) delete next.customPrompt;

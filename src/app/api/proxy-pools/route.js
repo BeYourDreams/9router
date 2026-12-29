@@ -137,14 +137,12 @@ export async function POST(request) {
     // JSON subscription pools: add the URL to the fetcher list and refresh now.
     if (proxyPool.type === "json" || isBatchProxyListUrl(proxyPool.proxyUrl)) {
       import("@/lib/proxyListFetcher")
-        .then(async ({ refreshProxyList }) => {
-          const { getSettings, updateSettings } = await import("@/lib/localDb");
-          const settings = await getSettings();
-          const urls = Array.isArray(settings.proxyListUrls) ? settings.proxyListUrls : [];
-          if (!urls.includes(proxyPool.proxyUrl)) {
-            await updateSettings({ proxyListUrls: [...urls, proxyPool.proxyUrl] });
+        .then(async ({ addProxyListUrl, invalidateProxyListRefresh, triggerProxyListRefresh }) => {
+          const { added } = await addProxyListUrl(proxyPool.proxyUrl);
+          if (added) {
+            const generation = invalidateProxyListRefresh();
+            triggerProxyListRefresh({ generation }).catch(() => {});
           }
-          await refreshProxyList().catch(() => {});
         })
         .catch(() => {});
     }
