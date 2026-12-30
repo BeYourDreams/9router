@@ -15,7 +15,8 @@ import { translate } from "@/i18n/runtime";
 import { mergeCatalogModels, supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { fetchSuggestedModels } from "@/shared/utils/providerModelsFetcher";
 import { applyQoderModelNames, getProviderCustomModelRows } from "@/shared/utils/providerCustomModels";
-import { isFreeModelId, OPENCODE_FREE_PROVIDER_IDS } from "@/shared/utils/freeModelIds";
+import { isFreeModelId, FREE_SUFFIX_PROVIDER_IDS } from "@/shared/utils/freeModelIds";
+import { fetchNousFreeModels } from "@/lib/modelCatalog/nousFree";
 import ModelRow from "./ModelRow";
 import PassthroughModelsSection from "./PassthroughModelsSection";
 import CompatibleModelsSection from "./CompatibleModelsSection";
@@ -102,6 +103,8 @@ export default function ProviderDetailPage() {
   const catalogRequest = useRef(0);
   const [liveModelsError, setLiveModelsError] = useState(null);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
+  const [nousFreeModels, setNousFreeModels] = useState([]);
+  const [detectingNousFree, setDetectingNousFree] = useState(false);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
   const [showAgRiskModal, setShowAgRiskModal] = useState(false);
@@ -302,9 +305,38 @@ export default function ProviderDetailPage() {
     });
   };
 
+  // Detect new free models published on Nous since the last visit: fetch the
+  // live zero-cost text catalogue, add every free id not yet known, and enable
+  // only free models (never paid ones the user disabled on purpose).
+  const handleDetectNousFreeModels = async () => {
+    if (providerId !== "nous" || detectingNousFree) return;
+    setDetectingNousFree(true);
+    try {
+      const live = await fetchNousFreeModels();
+      if (!live.length) {
+        alert(translate("No models returned"));
+        return;
+      }
+      // A Nous free id can be zero-priced upstream without a ":free" suffix;
+      // everything returned by fetchNousFreeModels is verified free.
+      const freeIds = live.map((m) => m.id).filter(Boolean);
+      setNousFreeModels(live);
+      const known = new Set([...models.map((m) => m.id), ...kiloFreeModels.map((m) => m.id), ...customModels.filter((m) => m.providerAlias === providerStorageAlias).map((m) => m.id)]);
+      const fresh = freeIds.filter((id) => !known.has(id));
+      await handleEnableFreeModels(freeIds);
+      alert(fresh.length > 0
+        ? `${translate("Successfully added")} ${fresh.length} ${translate("models")}`
+        : translate("All models already exist, no new models added"));
+    } catch (error) {
+      console.log("Error detecting Nous free models:", error);
+    } finally {
+      setDetectingNousFree(false);
+    }
+  };
+
   // One click over every free-tier model this provider lists: un-disable the ones
   // the user turned off and register the ones that only exist upstream (no
-  // static registry row), e.g. the rotating OpenCode free catalog.
+  // static registry row), e.g. the rotating OpenCode / Nous free catalogs.
   const handleEnableFreeModels = async (freeIds) => {
     const ids = (freeIds || []).map((m) => m.id).filter(Boolean);
     if (ids.length === 0) return;
@@ -317,7 +349,7 @@ export default function ProviderDetailPage() {
           .map((id) => fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias)}&id=${encodeURIComponent(id)}`, { method: "DELETE" }))
       );
       if (ids.some((id) => disabledModelIds.includes(id))) await fetchDisabledModels();
-      const known = new Set([...models.map((m) => m.id), ...kiloFreeModels.map((m) => m.id)]);
+      const known = new Set([...models.map((m) => m.id), ...kiloFreeModels.map((m) => m.id), ...nousFreeModels.map((m) => m.id)]);
       const fresh = ids.filter((id) => !known.has(id));
       if (fresh.length > 0) await handleAddCustomModels(fresh, "llm", providerStorageAlias);
     } catch (error) {
@@ -575,6 +607,17 @@ export default function ProviderDetailPage() {
     loadCatalog();
     return () => { catalogRequest.current++; };
   }, [loadCatalog, catalogUpdatedAt]);
+
+  // Nous publishes free models in a rotating live catalogue; preload it so the
+  // "Enable Free Models" button reflects newly published free ids on page load.
+  useEffect(() => {
+    if (providerId !== "nous" || loading) return;
+    let cancelled = false;
+    fetchNousFreeModels().then((models) => {
+      if (!cancelled) setNousFreeModels(models);
+    });
+    return () => { cancelled = true; };
+  }, [providerId, loading]);
 
   // Fetch suggested models from provider's public API (if configured)
   useEffect(() => {
@@ -1946,22 +1989,39 @@ export default function ProviderDetailPage() {
             ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
             const allIds = allModels.map((m) => m.id);
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
-            // Free lanes only: static rows plus the live catalog (oc/ocfv2/ocz)
-            // whose free list rotates and never lands in the registry.
+            // Free lanes only: static rows plus the live catalog (oc/ocfv2/ocz,
+            // nous-free) whose free list rotates and never lands in the registry.
             // The live feed carries no kind, so drop ids the registry declares
-            // as non-llm (e.g. oc/jev-1.13-free is System One).
+            // as non-llm (e.g. oc/jev-1.13-free is System One). Nous also gets
+            // its zero-price free rows from nousFreeModels even if the id has no
+            // ":free" suffix.
             const declaredKinds = new Map(models.map((m) => [m.id, getModelKind(m)]));
-            const freeAll = OPENCODE_FREE_PROVIDER_IDS.includes(providerId)
+            const freePool = FREE_SUFFIX_PROVIDER_IDS.includes(providerId)
               ? dedupeById([
                   ...allModels,
                   ...suggestedModels,
-                ].filter((m) => {
-                  const k = declaredKinds.get(m.id);
-                  return isFreeModelId(m.id) && (!k || k === "llm");
-                }))
+                  ...nousFreeModels,
+                ])
               : [];
+            const freeAll = freePool.filter((m) => {
+              const k = declaredKinds.get(m.id);
+              return (isFreeModelId(m.id) || (providerId === "nous" && nousFreeModels.some((nm) => nm.id === m.id)))
+                && (!k || k === "llm");
+            });
             return (
               <div className="flex flex-wrap items-center gap-2">
+                {providerId === "nous" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="travel_explore"
+                    disabled={detectingNousFree}
+                    onClick={handleDetectNousFreeModels}
+                    title="Detect and enable newly published Nous Research free models"
+                  >
+                    {detectingNousFree ? translate("Fetching...") : "Detect New Free Models"}
+                  </Button>
+                )}
                 {freeAll.length > 0 && (
                   <Button
                     size="sm"

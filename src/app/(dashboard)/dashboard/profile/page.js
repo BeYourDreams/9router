@@ -1205,7 +1205,7 @@ const observabilityEnabled = settings.enableObservability === true;
               <div className="flex-1 min-w-0">
                 <p className="font-medium text-sm sm:text-base">Detect new models every N hours</p>
                 <p className="text-xs sm:text-sm text-text-muted">
-                  Enables newly published models and appends them to the bottom of every combo.
+                  Enables newly published free models on free-tier lanes (Nous, OpenCode) and newly published models on other providers, and appends them to the bottom of every combo.
                   {watchCfg.lastRunAt ? <> Last run: {new Date(watchCfg.lastRunAt).toLocaleString()}.</> : ""}
                 </p>
               </div>

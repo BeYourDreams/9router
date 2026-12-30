@@ -4,6 +4,7 @@ import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/sha
 import { supportsLiveCatalog } from "@/shared/utils/selectableModels";
 import { withModelCapabilities, discoverConnectionModels } from "@/lib/modelCatalog/discovery";
 import { getProviderCatalog } from "@/lib/modelCatalog/sync";
+import { fetchNousFreeModels } from "@/lib/modelCatalog/nousFree";
 
 /**
  * GET /api/providers/[id]/models - Get models list from provider
@@ -97,15 +98,21 @@ async function listModels(request, { params }, forceRefresh) {
 
     // ?free=1 narrows providers that publish a free tier to it (Cline import).
     const freeOnly = request.nextUrl.searchParams.get("free") === "1";
-    const result = supportsLiveCatalog(connection)
-      ? await getProviderCatalog(connection.provider, forceRefresh)
-      : await discoverConnectionModels(connection, { freeOnly });
+    const result = connection.provider === "nous"
+      ? await discoverConnectionModels(connection, { freeOnly })
+      : supportsLiveCatalog(connection)
+        ? await getProviderCatalog(connection.provider, forceRefresh)
+        : await discoverConnectionModels(connection, { freeOnly });
     if (result.error) return NextResponse.json({ error: result.error }, { status: result.status || 502 });
     const { provider } = connection;
     const prefix = ["nous", "qoder", "qoder-cn"].includes(provider);
+    // Nous free tier is a rotating public zero-price text catalogue; prefer it
+    // over the static seed and the 400+ paid catalog so only free models appear.
+    const nousFree = provider === "nous" ? await fetchNousFreeModels() : [];
+    const sourceModels = nousFree.length ? nousFree : result.models;
     return NextResponse.json({
       provider, connectionId: id,
-      models: prefix ? result.models.map((model) => ({ ...model, id: `${provider}/${model.id}` })) : result.models,
+      models: prefix ? sourceModels.map((model) => ({ ...model, id: `${provider}/${model.id}` })) : sourceModels,
       syncedAt: result.syncedAt,
       unsaved: result.unsaved,
       warning: result.warning,

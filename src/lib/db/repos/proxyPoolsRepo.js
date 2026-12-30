@@ -52,6 +52,27 @@ export async function getProxyPools(filter = {}) {
 }
 
 export async function getProxyPoolById(id) {
+  // The standalone auto-refreshed proxy list is a virtual pool: it is exposed
+  // in /api/proxy-pools and selectable on connections, but never persisted in
+  // the proxyPools table. Return a synthetic row so connection create/update
+  // validation accepts it (runtime egress resolves its alive entries itself).
+  if (id === "__proxy_list__") {
+    const { getSettings } = await import("./settingsRepo.js");
+    const settings = await getSettings();
+    return {
+      id: "__proxy_list__",
+      name: "Proxy List (auto refresh)",
+      proxyUrl: "proxy-list://auto",
+      noProxy: "",
+      type: "proxyList",
+      isActive: settings.proxyListEnabled !== false,
+      strictProxy: settings.proxyListStrictProxy === true,
+      testStatus: "active",
+      createdAt: null,
+      updatedAt: null,
+      virtual: true,
+    };
+  }
   const db = await getAdapter();
   return rowToPool(db.get(`SELECT * FROM proxyPools WHERE id = ?`, [id]));
 }

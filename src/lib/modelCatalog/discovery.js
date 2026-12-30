@@ -19,6 +19,7 @@ import { resolveCursorModels } from "open-sse/services/cursorModels.js";
 import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveClineModels, resolveClinepassModels, resolveClineFreeModels } from "open-sse/services/clinepassModels.js";
 import { NOUS_MODELS_URL, normalizeNousModels } from "open-sse/services/nous.js";
+import { fetchNousFreeModels } from "./nousFree.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
 import { resolveCodeBuddyModels } from "open-sse/services/codebuddyModels.js";
@@ -322,6 +323,24 @@ const PROVIDER_MODELS_CONFIG = {
   nous: {
     ...createOpenAIModelsConfig(NOUS_MODELS_URL),
     parseResponse: normalizeNousModels,
+    customResolver: async (conn, { freeOnly = false } = {}) => {
+      if (freeOnly) {
+        const free = await fetchNousFreeModels();
+        return free.length
+          ? { models: free }
+          : { models: [], warning: "Nous free-tier feed returned no models." };
+      }
+      const token = conn.apiKey || conn.accessToken;
+      if (!token) return { error: "No valid token found", status: 401 };
+      const response = await fetch(NOUS_MODELS_URL, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) return { error: `Failed to fetch Nous models: ${response.status}`, status: response.status };
+      const models = normalizeNousModels(await response.json());
+      return { models };
+    },
   },
   commandcode: {
     customResolver: async (conn) => {

@@ -1,7 +1,8 @@
 /**
- * Free-tier detection for the OpenCode lanes (oc / ocfv2 / ocz).
- * Upstream marks the free tier with a "-free" id suffix; one id never carries it
- * (big-pickle), and one used to be dead upstream (deepseek-v4-flash-free).
+ * Free-tier detection for the lanes that mark free models in their ids:
+ * OpenCode (oc / ocfv2 / ocz) uses a "-free" suffix, Nous uses ":free".
+ * One OpenCode id never carries the suffix (big-pickle), and one used to be
+ * dead upstream (deepseek-v4-flash-free).
  */
 const KNOWN_FREE = new Set(["big-pickle"]);
 const DEAD_FREE = new Set(["deepseek-v4-flash-free"]);
@@ -13,6 +14,10 @@ export const OPENCODE_FREE_PROVIDER_IDS = [
   "opencode-free-v2",
   "opencode-zen",
 ];
+
+// Free-tier providers whose live catalogue exposes only the free rows via
+// modelsFetcher ("nous-free") and whose ids are explicitly "<vendor>/<id>:free".
+export const FREE_SUFFIX_PROVIDER_IDS = [...OPENCODE_FREE_PROVIDER_IDS, "nous"];
 
 export function isFreeModelId(id) {
   if (typeof id !== "string" || !id || DEAD_FREE.has(id)) return false;

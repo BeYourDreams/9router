@@ -22,9 +22,12 @@ import { getSettings, updateSettings, getCombos, updateCombo, getCustomModels, a
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { AI_PROVIDERS, FREE_PROVIDERS, getProviderAlias } from "@/shared/constants/providers.js";
-import { isFreeModelId } from "@/shared/utils/freeModelIds";
+import { isFreeModelId, OPENCODE_FREE_PROVIDER_IDS } from "@/shared/utils/freeModelIds";
+import { fetchNousFreeModels } from "@/lib/modelCatalog/nousFree";
 
-const OPENCODE_FREE_LANES = new Set(["opencode", "opencode-free-v2", "opencode-zen"]);
+// Providers whose auto-detected additions and removals must stay strictly inside
+// the free tier (paid models in the same catalogue are never touched).
+const FREE_ONLY_PROVIDERS = new Set([...OPENCODE_FREE_PROVIDER_IDS, "nous"]);
 
 export const MAINTENANCE_SETTINGS_KEY = "maintenanceSchedule";
 export const HOUR_MS = 60 * 60 * 1000;
@@ -136,12 +139,16 @@ export async function runResetCombos(settings, nowMs = Date.now()) {
  */
 export async function applyNewProviderModels({ providerId, liveIds, lastSeen = {}, combos = [] }) {
   const alias = getProviderAlias(providerId);
-  const fresh = diffNewModelIds(lastSeen[providerId], liveIds);
+  // Free-only lanes (OpenCode free, Nous) never auto-add paid models from the
+  // same catalogue, even when a caller hands us a full /models list.
+  const freeOnly = FREE_ONLY_PROVIDERS.has(providerId);
+  const candidates = freeOnly ? liveIds.filter((id) => isFreeModelId(id)) : liveIds;
+  const fresh = diffNewModelIds(lastSeen[providerId], candidates);
 
-  // OpenCode free lanes rotate: a model that disappeared from the live catalog is
+  // Rotating free catalogues: a model that disappeared from the live catalog is
   // no longer usable. Auto-disable it and strip it from combos to avoid dead picks.
   const removed = diffVanishedModelIds(lastSeen[providerId], liveIds, {
-    onlyFree: OPENCODE_FREE_LANES.has(providerId),
+    onlyFree: freeOnly,
   });
   // Combos are rewritten once per pass: the removal below and the pinning above
   // both write models, and a second write per combo would drop the first change.
@@ -189,6 +196,13 @@ export function staticModelIds(providerId) {
 // in that handler.
 async function fetchLiveIds(connection) {
   const { NextRequest } = await import("next/server");
+  // Nous free tier is a public zero-price text catalogue; reading it directly
+  // avoids requiring an active Nous OAuth/API-key connection and never pulls
+  // paid ids from the 400+ model catalogue.
+  if (connection.provider === "nous") {
+    const free = await fetchNousFreeModels();
+    return free.length ? free.map((m) => m.id) : null;
+  }
   // No-auth providers have no connection row: their catalogue is the public
   // modelsFetcher, served by the suggested-models route (filter included).
   if (connection.id === "noauth") {
@@ -203,7 +217,8 @@ async function fetchLiveIds(connection) {
   }
   const { GET } = await import("@/app/api/providers/[id]/models/route.js");
   // The handler reads request.nextUrl.searchParams, so it needs a NextRequest.
-  const request = new NextRequest("http://localhost/api/providers/" + connection.id + "/models");
+  const query = OPENCODE_FREE_PROVIDER_IDS.includes(connection.provider) ? "?free=1" : "";
+  const request = new NextRequest("http://localhost/api/providers/" + connection.id + "/models" + query);
   const response = await GET(request, { params: Promise.resolve({ id: connection.id }) });
   if (!response.ok) return null;
   const data = await response.json();
@@ -225,7 +240,7 @@ export async function runWatchProviders(settings, nowMs = Date.now()) {
     if (c && c.isActive !== false && selected.has(c.provider) && !byProvider.has(c.provider)) byProvider.set(c.provider, c);
   }
   for (const providerId of selected) {
-    if (!byProvider.has(providerId) && FREE_PROVIDERS[providerId]?.noAuth) {
+    if (!byProvider.has(providerId) && (FREE_PROVIDERS[providerId]?.noAuth || providerId === "nous")) {
       byProvider.set(providerId, { id: "noauth", provider: providerId, isActive: true });
     }
   }
