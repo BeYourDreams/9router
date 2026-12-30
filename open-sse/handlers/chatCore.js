@@ -439,6 +439,12 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
     proxyPoolId: credentials?.providerSpecificData?.connectionProxyPoolId || null,
     strictProxy: credentials?.providerSpecificData?.strictProxy === true,
     clashNodeAdvance: credentials?.providerSpecificData?.clashNodeAdvance || null,
+    egressSelect: credentials?.providerSpecificData?.egressSelect || null,
+    advanceEgress: credentials?.providerSpecificData?.advanceEgress || null,
+    egressCursor: credentials?.providerSpecificData?.egressCursor || null,
+    egressNodeOrder:
+      Array.isArray(credentials?.providerSpecificData?.egressNodeOrder)
+        ? credentials.providerSpecificData.egressNodeOrder : [],
     proxyListFallbackUrls:
       Array.isArray(credentials?.providerSpecificData?.proxyListFallbackUrls)
         ? credentials.providerSpecificData.proxyListFallbackUrls : [],
@@ -479,9 +485,15 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
   // leave the upstream request direct (relay pools cannot reach localhost).
   if (isOpencodeFreeBridgeProvider(provider)) {
     await syncBridgeEgress(proxyOptions.connectionProxyEnabled ? proxyOptions.connectionProxyUrl : "", proxyOptions.vercelRelayUrl || "");
+    // The loopback hop to the sidecar is always direct: strictProxy / proxyPoolId
+    // belong to the sidecar's upstream request, not to 127.0.0.1.
     proxyOptions.connectionProxyEnabled = false;
     proxyOptions.connectionProxyUrl = "";
     proxyOptions.vercelRelayUrl = "";
+    proxyOptions.proxyPoolId = null;
+    proxyOptions.strictProxy = false;
+    proxyOptions.clashNodeAdvance = null;
+    proxyOptions.proxyListFallbackUrls = [];
   }
 
   // Execute request
@@ -627,7 +639,10 @@ export async function handleChatCore({ body, modelInfo, credentials, accountChan
       log.errorLine(reqTag, "✗", `ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`);
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
-    return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
+    return {
+      ...createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers)),
+      advanceEgress: proxyOptions.advanceEgress,
+    };
   }
 
   // Claude OAuth and Codex observe their own responses after handling provider-specific retries.

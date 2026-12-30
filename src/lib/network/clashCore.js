@@ -682,13 +682,15 @@ export async function fetchClashNodeList() {
 // Iterate alive nodes in latency order; advance() switches the group selector
 // to the next selectable node. Returns false when the list is exhausted.
 // selectFn is injectable so the ordering logic is testable without a core.
-export function createClashNodeAdvance(nodes, selectFn = selectClashProxy) {
+export function createClashNodeAdvance(nodes, selectFn = selectClashProxy, startAt = null) {
   const alive = (nodes || [])
     .filter((n) => n && n.alive === true)
     .sort((a, b) => (a.delay ?? Infinity) - (b.delay ?? Infinity));
-  let idx = -1;
+  const startIdx = startAt ? alive.findIndex((n) => n.name === startAt) : -1;
+  let idx = startIdx >= 0 ? startIdx : -1;
   return {
     nodeOrder: alive.map((n) => n.name),
+    currentKey: () => alive[idx]?.name || null,
     advance: async () => {
       while (idx + 1 < alive.length) {
         idx += 1;
@@ -705,14 +707,31 @@ export function createClashNodeAdvance(nodes, selectFn = selectClashProxy) {
 // Egress config for a clash pool: tunnel URL through the core's mixed port,
 // plus a node advance closure over the pool's stored nodes (sorted by
 // delay, alive only).
-export function getClashEgressConfig(pool) {
-  const advance = createClashNodeAdvance((pool && pool.nodes) || []);
+export function getClashEgressConfig(pool, startAt = null) {
+  const nodes = (pool && pool.nodes) || [];
+  // Node order (latency sorted, alive only). The request is assumed to already
+  // leave through the first address (egressSelect pins it before every
+  // attempt), so the first advance() must move past it — not re-select it.
+  const order = createClashNodeAdvance(nodes).nodeOrder;
+  const start = startAt || order[0] || null;
+  const advance = createClashNodeAdvance(nodes, selectClashProxy, start);
   // No alive node -> no egress: mihomo would fall back to its COMPATIBLE entry
   // and dial the target directly, leaking the real IP past a strict pool.
-  const usable = advance.nodeOrder.length > 0;
+  const usable = order.length > 0;
+  let current = advance.currentKey() || start;
   return {
     tunnelUrl: coreState && usable ? `http://127.0.0.1:${coreState.mixedPort}` : null,
-    nodeOrder: advance.nodeOrder,
-    advance: advance.advance,
+    nodeOrder: order,
+    currentKey: () => current,
+    advance: async () => {
+      const ok = await advance.advance();
+      if (ok) current = advance.currentKey();
+      return ok;
+    },
+    // Pin the node this attempt will use (mihomo keeps its own selector).
+    initialAdvance: async () => {
+      if (!current) return false;
+      try { await selectClashProxy(current); return true; } catch { return false; }
+    },
   };
 }

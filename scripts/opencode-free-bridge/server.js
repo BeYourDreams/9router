@@ -488,6 +488,10 @@ async function egressFetch(url, init, state) {
     state.transportFailures = 0;
     return res;
   } catch (err) {
+    // Tag the failure so 9Router can tell "this egress is unreachable" from
+    // "upstream is broken" and walk the pool's next address instead of
+    // spending the request on an address that never connected.
+    err.egressFailure = true;
     const pool = proxy.describe().pool;
     const canFailover = pool && pool.active && pool.enabled > 1;
     if (!canFailover || !state.egressUrl) throw err;
@@ -3380,6 +3384,21 @@ function handleRequest(req, res) {
           return res.end();
         }
         console.error("[opencode-free-bridge] exception:", err);
+        if (!res.headersSent && err.egressFailure) {
+          res.writeHead(502, {
+            "Content-Type": "application/json",
+            "x-9r-egress-failure": "1",
+          });
+          return res.end(
+            JSON.stringify({
+              error: {
+                message: err.message || "Egress unreachable",
+                type: "egress_unreachable",
+                code: 502,
+              },
+            })
+          );
+        }
         if (!res.headersSent) {
           res.writeHead(500, { "Content-Type": "application/json" });
           return res.end(

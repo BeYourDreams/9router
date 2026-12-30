@@ -1,4 +1,4 @@
-const FORWARDED = new Set(["retry-after", "x-should-retry"]);
+const FORWARDED = new Set(["retry-after", "x-should-retry", "x-9r-egress-failure"]);
 const FORWARDED_PREFIX = "anthropic-ratelimit-";
 
 export function upstreamResponseHeaders(headers) {

@@ -86,16 +86,17 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
       const isOpencode = providerId === "opencode";
+      const isFreeBridge = providerId === "opencode-free-v2" || providerId === "ocfv2";
       let pickedId = override.proxyPoolId || null;
       let allPools = [];
       if (strategy !== "none") {
         allPools = await getProxyPools({ isActive: true });
         const poolIds = await filterUsableProxyPoolIds(allPools);
         pickedId = pickProxyPoolId(poolIds, strategy, providerId, excludeProxyPoolIds);
-      } else if (isOpencode && pickedId && pickedId !== DIRECT_POOL_ID) {
+      } else if ((isOpencode || isFreeBridge) && pickedId && pickedId !== DIRECT_POOL_ID) {
         allPools = await getProxyPools({ isActive: true });
       }
-      const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" });
+      const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" }, options?.egressCursor || null);
 
       const connectionProxyAlternates = isOpencode
         ? allPools
@@ -126,7 +127,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
           strictProxy: resolvedProxy.strictProxy === true,
           clashNodeAdvance: resolvedProxy.clashNodeAdvance || null,
           proxyListFallbackUrls: resolvedProxy.proxyListFallbackUrls || [],
-          proxyRotation: strategy !== "none",
+          egressSelect: resolvedProxy.egressSelect || null,
+          advanceEgress: resolvedProxy.advanceEgress || null,
+          egressCursor: resolvedProxy.egressCursor || null,
+          egressNodeOrder: resolvedProxy.egressNodeOrder || [],
+          proxyRotation: strategy !== "none" || Boolean(isFreeBridge && pickedId && pickedId !== DIRECT_POOL_ID),
           ...(isOpencode ? { connectionProxyAlternates } : {}),
         },
       };
@@ -271,7 +276,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       connection = availableConnections[0];
     }
 
-    const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+    const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {}, options?.egressCursor || null);
 
     return {
       authType: connection.authType,
@@ -295,6 +300,10 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         strictProxy: resolvedProxy.strictProxy === true,
         clashNodeAdvance: resolvedProxy.clashNodeAdvance || null,
         proxyListFallbackUrls: resolvedProxy.proxyListFallbackUrls || [],
+        egressSelect: resolvedProxy.egressSelect || null,
+        advanceEgress: resolvedProxy.advanceEgress || null,
+        egressCursor: resolvedProxy.egressCursor || null,
+        egressNodeOrder: resolvedProxy.egressNodeOrder || [],
       },
       connectionId: connection.id,
       // Eligible accounts left for this request. Executors use it to tell whether an

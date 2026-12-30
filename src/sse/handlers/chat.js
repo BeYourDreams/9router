@@ -297,6 +297,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
   // Try with available accounts (fallback on errors)
   const excludeConnectionIds = new Set();
   const excludeProxyPoolIds = new Set();
+  let egressCursor = null;
+  let egressExhausted = false;
+  let egressAttempts = 0;
   let lastError = null;
   let lastStatus = null;
   let lastHeaders = null;
@@ -305,6 +308,7 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, {
       requestedModel: requestedModel || model,
       excludeProxyPoolIds,
+      egressCursor,
     });
 
     // All accounts unavailable
@@ -342,6 +346,15 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
         refreshedCredentials.projectId = pid;
         // Persist to DB in background so subsequent requests have it immediately
         updateProviderCredentials(credentials.connectionId, { projectId: pid }).catch(() => { });
+      }
+    }
+
+    // Select the current egress address (Clash node) before the request
+    // leaves: the tunnel is already up, so an unselected selector would
+    // silently egress through the wrong node.
+    if (typeof credentials.providerSpecificData?.egressSelect === "function") {
+      try { await credentials.providerSpecificData.egressSelect(); } catch (err) {
+        log.warn("PROXY", `egress select failed: ${err?.message || err}`);
       }
     }
 
@@ -418,6 +431,43 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
 
     if (result.success) return result.response;
 
+    // Clash subscription / proxy list: a 429 (address spent) or a 502 (address
+    // unreachable/timed out) belongs to this specific node/address, not to the
+    // pool. Walk the pool's alive addresses in latency order before rotating.
+    const advanceEgress = result.advanceEgress || credentials.providerSpecificData?.advanceEgress;
+    const egressNodeOrder = credentials.providerSpecificData?.egressNodeOrder || [];
+    const egressUnreachable = result.response?.headers?.get?.("x-9r-egress-failure") === "1";
+    const addressFailure =
+      result.status === HTTP_STATUS.RATE_LIMITED || egressUnreachable;
+    if (
+      addressFailure &&
+      typeof advanceEgress === "function" &&
+      egressNodeOrder.length > 1 &&
+      !egressExhausted &&
+      // A cursor whose address vanished from the pool restarts the walk; cap
+      // the walk so that cannot loop past the pool size.
+      egressAttempts <= egressNodeOrder.length
+    ) {
+      egressAttempts += 1;
+      try {
+        // advanceEgress returns the address/node that will be used next, or
+        // null when the pool's usable addresses are exhausted.
+        const nextCursor = await advanceEgress();
+        if (nextCursor) {
+          egressCursor = nextCursor;
+          log.warn("FALLBACK", `⇄ EGRESS ${result.status} → ${nextCursor}`);
+          lastError = result.error;
+          lastStatus = result.status;
+          lastHeaders = upstreamResponseHeaders(result.response?.headers);
+          continue;
+        }
+        egressExhausted = true;
+      } catch (err) {
+        log.warn("FALLBACK", `⇄ EGRESS advance failed: ${err?.message || err}`);
+        egressExhausted = true;
+      }
+    }
+
     // A 429 means this egress is spent, not the account. Round tries direct
     // first, then pools; exclude the one just used and pick the next.
     const usedProxyPoolId = credentials.providerSpecificData?.connectionProxyPoolId || DIRECT_POOL_ID;
@@ -429,6 +479,9 @@ async function handleSingleModelChat(body, modelStr, context, requestedModel = n
       !excludeProxyPoolIds.has(usedProxyPoolId)
     ) {
       excludeProxyPoolIds.add(usedProxyPoolId);
+      egressCursor = null;
+      egressExhausted = false;
+      egressAttempts = 0;
       log.warn("FALLBACK", `⇄ PROXY:${usedProxyPoolId} 429 → NEXT PROXY/DIRECT`);
       lastError = result.error;
       lastStatus = result.status;

@@ -14,14 +14,16 @@ const lastSuccessPoolIds = new Map(); // providerId → pool id of last successf
 
 // Walk persisted proxy-list entries in latency order, starting with the fastest
 // alive address. Returns the ordered list of usable proxy URLs.
-export function createProxyListEgressConfig(entries) {
+export function createProxyListEgressConfig(entries, startAt = null) {
   const alive = (entries || [])
     .filter((e) => e && e.alive === true && Number.isFinite(e.latencyMs))
     .sort((a, b) => a.latencyMs - b.latencyMs);
-  let idx = 1;
+  const startIdx = startAt ? alive.findIndex((e) => e.proxyUrl === startAt) : -1;
+  let idx = startIdx >= 0 ? startIdx + 1 : 1; // idx is 1-based: tunnelUrl = alive[idx - 1]
   return {
-    tunnelUrl: alive.length ? alive[0].proxyUrl : null,
+    tunnelUrl: alive[idx - 1]?.proxyUrl || null,
     nodeOrder: alive.map((e) => e.proxyUrl),
+    currentKey: () => alive[idx - 1]?.proxyUrl || null,
     advance: async () => {
       if (idx >= alive.length) return false;
       idx += 1;
@@ -158,7 +160,7 @@ export function proxyConfigFromPool(proxyPool) {
  * 3. No Proxy
  */
 export async function resolveConnectionProxyConfig(
-  providerSpecificData = {}
+  providerSpecificData = {}, egressCursor = null
 ) {
   try {
     const proxyPoolIdRaw = normalizeString(
@@ -204,7 +206,7 @@ export async function resolveConnectionProxyConfig(
           const n = Number(cfg?.proxyMaxLatencyMs);
           const maxMs = Number.isFinite(n) && n > 0 ? n : 3000;
           const entries = await getAliveProxyListEntries(maxMs);
-          const egress = createProxyListEgressConfig(entries);
+          const egress = createProxyListEgressConfig(entries, egressCursor);
           return {
             source: "pool",
             proxyPoolId: proxyPool.id,
@@ -213,7 +215,15 @@ export async function resolveConnectionProxyConfig(
             connectionProxyUrl: egress.tunnelUrl || "",
             connectionNoProxy: normalizeString(proxyPool.noProxy),
             strictProxy: proxyPool.strictProxy === true || cfg.proxyListStrictProxy === true,
-            proxyListFallbackUrls: egress.nodeOrder.slice(1),
+            proxyListFallbackUrls: egress.nodeOrder.slice(Math.max(0, egress.nodeOrder.indexOf(egress.currentKey()) + 1)),
+            egressCursor: egress.currentKey(),
+            egressNodeOrder: egress.nodeOrder,
+            clashNodeAdvance: null,
+            egressSelect: async () => {},
+            advanceEgress: async () => {
+              if (!(await egress.advance())) return null;
+              return egress.currentKey();
+            },
           };
         }
         // Clash subscription pools egress through the managed mihomo core
@@ -223,7 +233,7 @@ export async function resolveConnectionProxyConfig(
         // dial to the subscription host).
         if (proxyPool.type === "clash") {
           const { getClashEgressConfig } = await import("@/lib/network/clashCore");
-          const egress = getClashEgressConfig(proxyPool);
+          const egress = getClashEgressConfig(proxyPool, egressCursor);
           if (egress.tunnelUrl) {
             return {
               source: "pool",
@@ -234,6 +244,13 @@ export async function resolveConnectionProxyConfig(
               connectionNoProxy: normalizeString(proxyPool.noProxy),
               strictProxy: proxyPool.strictProxy === true,
               clashNodeAdvance: egress.advance,
+              egressCursor: egress.currentKey(),
+              egressNodeOrder: egress.nodeOrder,
+              egressSelect: egress.initialAdvance,
+              advanceEgress: async () => {
+                if (!(await egress.advance())) return null;
+                return egress.currentKey();
+              },
             };
           }
           // Core down or no alive node: no tunnel exists. strictProxy makes

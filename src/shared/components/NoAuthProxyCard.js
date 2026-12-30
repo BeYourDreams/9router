@@ -120,9 +120,9 @@ export default function NoAuthProxyCard({ providerId }) {
             ? `Need at least 1 active proxy pool for rotation.`
             : isRotation
               ? rotateStrategy === "round-robin"
-                ? `Tries direct first; on a 429 it continues with the last successful proxy, then the remaining pools. Each new request starts direct again.`
+                ? `Tries direct first, then walks the alive addresses of the selected pool in latency order (timed-out addresses are skipped). Only after every address in a pool fails does it move to the next pool. Each new request starts direct again.`
                 : `Picking a random pool from ${proxyPools.length} active pools each request.`
-              : `Uses the selected pool above. Set to Round or Random to rotate across all active pools.`}
+              : `Uses the selected pool above; its alive addresses are tried in latency order on 429/timeout. Set to Round or Random to rotate across all active pools.`}
         </p>
       </div>
     </Card>
