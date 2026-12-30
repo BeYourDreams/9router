@@ -6,7 +6,7 @@
 //   node packaging/build-exe.mjs --slim --app-dir .next-sandbox/standalone   # tiny exe, downloads node+bun on first run
 //
 // Layout produced in --out (default product/9router-win-x64, already gitignored):
-//   9router.exe                  Node SEA launcher — the Node runtime is inside this file
+//   9router.exe                  launcher (Node SEA or slim C# bootstrapper)
 //   runtime/node.exe             runs the app (a SEA cannot load app files from disk)
 //   runtime/bun.exe              OpenCode free-lane sidecar (OPENCODE_BUN_BIN)
 //   runtime/mihomo.exe           Clash proxy core (NINEROUTER_MIHOMO_BIN)
@@ -19,7 +19,7 @@
 // file there would mark the running production build stale.
 //
 // ponytail: no archive dependency — Node's own postject injects the SEA blob, PowerShell's
-// ZipFile handles the bun zip and the final zip. Ceiling: Windows + PowerShell only.
+// ZipFile handles zip creation/extraction. Ceiling: Windows + PowerShell only.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -30,22 +30,23 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatStamp } from "../scripts/releaseStamp.mjs";
 
-
 const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SEA_FUSE = "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2";
+const MIRROR_PREFIXES = [
+  "https://gh-proxy.com/https://github.com/",
+  "https://ghproxy.net/https://github.com/",
+  "https://github.com/",
+];
 // Same mirror order as scripts/update-and-start.mjs: direct github.com times out where it is blocked.
 const MIHOMO_VERSION = readFileSync(new URL("../src/lib/network/clashCore.js", import.meta.url), "utf8")
   .match(/const MIHOMO_VERSION = "([^"]+)"/)?.[1] || "1.19.35";
-const MIHOMO_BASES = [
-  "https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
-  "https://ghproxy.net/https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
-  "https://github.com/MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/",
-];
-const BUN_BASES = [
-  "https://gh-proxy.com/https://github.com/oven-sh/bun/releases/latest/download/",
-  "https://ghproxy.net/https://github.com/oven-sh/bun/releases/latest/download/",
-  "https://github.com/oven-sh/bun/releases/latest/download/",
-];
+const MIHOMO_BASES = MIRROR_PREFIXES.map((prefix) =>
+  prefix + "MetaCubeX/mihomo/releases/download/v" + MIHOMO_VERSION + "/");
+const BUN_BASES = MIRROR_PREFIXES.map((prefix) =>
+  prefix + "oven-sh/bun/releases/latest/download/");
+
+// Launcher files that must stay in sync with 9router.exe on self-update.
+const LAUNCHER_SCRIPTS = ["update-and-start.mjs", "releaseStamp.mjs", "launcher-swap.mjs", "appConfig.cjs"];
 
 function parseArgs(argv) {
   const out = { appDir: ".next/standalone", out: "product/9router-win-x64", tag: "", zip: true, bun: true, bunPath: "", mihomo: true, mihomoPath: "", slim: false, nodeVersion: "", prebaked: false };
@@ -89,6 +90,30 @@ async function download(url, destination) {
 
 function powershell(command) {
   return run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]);
+}
+
+// CreateFromDirectory(..., false) puts the bundle contents at the zip root, matching
+// the layout scripts/update-and-start.mjs expects after tar -xf <asset> -C <bundleDir>.
+function zipDirectory(sourceDir, destination) {
+  return powershell(
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[System.IO.Compression.ZipFile]::CreateFromDirectory('" + sourceDir + "','" + destination + "'," +
+    "[System.IO.Compression.CompressionLevel]::Optimal,$false)",
+  );
+}
+
+function extractZip(zip, destination) {
+  // 2-arg .NET overload works on both PS 5.1 and pwsh 7 (Expand-Archive's 3-arg
+  // ZipFileExtensions call breaks on the pwsh 7 runner). Destination must not exist.
+  return powershell(
+    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
+    "[System.IO.Compression.ZipFile]::ExtractToDirectory('" + zip + "','" + destination + "')",
+  );
+}
+
+function writeSha256(archive) {
+  const checksum = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  writeFileSync(archive + ".sha256", checksum + "  " + basename(archive) + "\n");
 }
 
 /**
@@ -148,12 +173,7 @@ async function ensureBun(dest) {
   }
   const unpacked = join(cacheDir, "bun");
   rmSync(unpacked, { recursive: true, force: true });
-  // 2-arg .NET overload works on both PS 5.1 and pwsh 7 (Expand-Archive's 3-arg
-  // ZipFileExtensions call breaks on the pwsh 7 runner). Destination must not exist.
-  await powershell(
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
-    "[System.IO.Compression.ZipFile]::ExtractToDirectory('" + zip + "','" + unpacked + "')",
-  );
+  await extractZip(zip, unpacked);
   const bun = join(unpacked, "bun-windows-x64", "bun.exe");
   if (!existsSync(bun)) {
     // layout guard: search, then fail loud instead of copying a missing path
@@ -201,10 +221,7 @@ async function ensureMihomo(dest) {
   }
   const unpacked = join(cacheDir, "mihomo");
   rmSync(unpacked, { recursive: true, force: true });
-  await powershell(
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
-    "[System.IO.Compression.ZipFile]::ExtractToDirectory('" + zip + "','" + unpacked + "')",
-  );
+  await extractZip(zip, unpacked);
   const found = readdirSync(unpacked, { recursive: true })
     .map(String)
     .find((p) => /(?:^|[\/])mihomo(?:-windows-amd64)?.exe$/i.test(p));
@@ -275,10 +292,11 @@ const opts = parseArgs(process.argv.slice(2));
 const appDir = resolve(PROJECT_ROOT, opts.appDir);
 const outDir = resolve(PROJECT_ROOT, opts.out);
 const tag = opts.tag || "v" + JSON.parse(readFileSync(join(PROJECT_ROOT, "package.json"), "utf8")).version;
+const productDir = dirname(outDir);
+const slim = opts.slim && !opts.prebaked;
 
 if (process.platform !== "win32") throw new Error("the bundle is Windows-only");
-const needApp = !(opts.slim && !opts.prebaked);
-if (needApp && !existsSync(join(appDir, "custom-server.js"))) {
+if (!slim && !existsSync(join(appDir, "custom-server.js"))) {
   throw new Error("no standalone build at " + appDir + " — run: npm run build" + (opts.appDir.includes("sandbox") ? " -- --sandbox" : ""));
 }
 
@@ -289,7 +307,7 @@ mkdirSync(outDir, { recursive: true });
 //    must never create Windows symlinks (EPERM without developer mode).
 const releasesDir = join(outDir, ".releases");
 mkdirSync(releasesDir, { recursive: true });
-if (opts.slim && !opts.prebaked) {
+if (slim) {
   // ponytail: slim package downloads node/bun AND the release on first run via mirrors.
   rmSync(releasesDir, { recursive: true, force: true });
   mkdirSync(releasesDir, { recursive: true });
@@ -303,9 +321,9 @@ if (opts.slim && !opts.prebaked) {
   writeFileSync(join(releasesDir, ".updated-at"), formatStamp() + "\n");
 }
 
-// 2. the launcher script the exe dispatches to (must sit one level below the bundle root)
+// 2. launcher scripts + editable config (must sit one level below the bundle root)
 mkdirSync(join(outDir, "scripts"), { recursive: true });
-for (const name of ["update-and-start.mjs", "releaseStamp.mjs", "launcher-swap.mjs", "appConfig.cjs"]) {
+for (const name of LAUNCHER_SCRIPTS) {
   copyFileSync(join(PROJECT_ROOT, "scripts", name), join(outDir, "scripts", name));
 }
 // Beside the exe: the editable config (comments + defaults) and the template the
@@ -330,29 +348,21 @@ if (opts.slim) {
   await buildSea(join(outDir, "9router.exe"));
 }
 
-// 4. launcher self-update: tag marker + a single verified bundle containing 9router.exe
-//    AND its companion scripts, so the exe never drifts from update-and-start.mjs.
+// 4. launcher self-update: one verified bundle with 9router.exe and its companion
+//    scripts at the root, so the exe never drifts from update-and-start.mjs.
 writeFileSync(join(outDir, ".launcher-version"), tag + "\n");
-const productDir = dirname(outDir);
 const launcherBundle = join(productDir, "9router-launcher-" + tag + ".zip");
 rmSync(launcherBundle, { force: true });
-await powershell(
-  "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
-  "[System.IO.Compression.ZipFile]::CreateFromDirectory('" + outDir + "','" + launcherBundle + "',[System.IO.Compression.CompressionLevel]::Optimal," +
-  "$true)",
-);
-writeFileSync(launcherBundle + ".sha256", createHash("sha256").update(readFileSync(launcherBundle)).digest("hex") + "  " + basename(launcherBundle) + "\n");
+await zipDirectory(outDir, launcherBundle);
+writeSha256(launcherBundle);
 console.log("[exe] launcher bundle " + launcherBundle);
 
-// 5. zip
+// 5. full Windows bundle zip (same flat layout, for first-time download)
 if (opts.zip) {
   const zipPath = outDir + ".zip";
   rmSync(zipPath, { force: true });
   console.log("[exe] zipping " + zipPath + " ...");
-  await powershell(
-    "Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
-    "[System.IO.Compression.ZipFile]::CreateFromDirectory('" + outDir + "','" + zipPath + "',[System.IO.Compression.CompressionLevel]::Optimal,$true)",
-  );
+  await zipDirectory(outDir, zipPath);
   console.log("[exe] done: " + zipPath);
 } else {
   console.log("[exe] done: " + outDir + "\\9router.exe");
