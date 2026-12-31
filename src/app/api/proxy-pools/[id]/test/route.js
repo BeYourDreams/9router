@@ -178,7 +178,7 @@ export async function POST(request, { params }) {
     // Clash subscription: test every node through the managed core and store
     // the latency-sorted list the egress failover walks.
     if (isClashSubscriptionPool(proxyPool)) {
-      const { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider } = await import("@/lib/network/clashCore");
+      const { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider, splitClashNodesByPool } = await import("@/lib/network/clashCore");
       const now = new Date().toISOString();
       try {
         const pools = await getProxyPools({ isActive: true });
@@ -201,16 +201,22 @@ export async function POST(request, { params }) {
           }
           await reloadClashProvider(pool.id);
         }
-        let nodes = await fetchClashNodeList();
+        const allNodes = await fetchClashNodeList();
         // Only nodes under latency ceiling are usable.
-        nodes = nodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
+        const tested = allNodes.map((n) => (n.alive && Number.isFinite(n.delay) && n.delay < maxMs ? n : { ...n, alive: false, delay: null }));
+        const byPool = await splitClashNodesByPool(tested, clashPools.map((p) => p.id));
+        const nodes = byPool[id] || tested;
         const alive = nodes.filter((n) => n.alive).length;
-        await updateProxyPool(id, {
-          nodes,
-          lastTestedAt: now,
-          testStatus: alive > 0 ? "active" : "error",
-          lastError: alive > 0 ? null : "No reachable Clash node",
-        });
+        for (const pool of clashPools) {
+          const poolNodes = byPool[pool.id] || tested;
+          const poolAlive = poolNodes.filter((n) => n.alive).length;
+          await updateProxyPool(pool.id, {
+            nodes: poolNodes,
+            lastTestedAt: now,
+            testStatus: poolAlive > 0 ? "active" : "error",
+            lastError: poolAlive > 0 ? null : "No reachable Clash node",
+          });
+        }
         return NextResponse.json({
           ok: alive > 0,
           status: 200,

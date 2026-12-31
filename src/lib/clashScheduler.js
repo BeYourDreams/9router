@@ -4,7 +4,7 @@
 // - configurable interval (hours): delay-test every node in the shared group and persist
 //   the latency-sorted node list that egress failover walks, with latency < proxyMaxLatencyMs.
 import { getProxyPools, updateProxyPool, getSettings } from "@/models";
-import { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider } from "@/lib/network/clashCore";
+import { ensureClashCore, fetchClashNodeList, refreshClashProvider, reloadClashProvider, splitClashNodesByPool } from "@/lib/network/clashCore";
 
 const DEFAULT_REFRESH_HOURS = 0.5;
 const DEFAULT_TEST_HOURS = 0.5;
@@ -117,11 +117,13 @@ export async function testClashNodes() {
       ? n
       : { ...n, alive: false, delay: null }
   );
-  const alive = nodes.filter((n) => n.alive).length;
+  const byPool = await splitClashNodesByPool(nodes, pools.map((p) => p.id));
   const now = new Date().toISOString();
   for (const pool of pools) {
+    const poolNodes = byPool[pool.id] || nodes;
+    const alive = poolNodes.filter((n) => n.alive).length;
     await updateProxyPool(pool.id, {
-      nodes,
+      nodes: poolNodes,
       lastTestedAt: now,
       testStatus: alive > 0 ? "active" : "error",
       lastError: alive > 0 ? null : "No reachable Clash node",

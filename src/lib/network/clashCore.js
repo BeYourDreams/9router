@@ -679,6 +679,36 @@ export async function fetchClashNodeList() {
   return nodes;
 }
 
+// Node names belonging to one subscription provider. The POOL group merges
+// every provider, so the shared delay probe cannot tell which pool owns a node.
+export async function fetchClashProviderNodeNames(providerName) {
+  const safe = sanitizeName(providerName);
+  const data = await controllerFetch(`/providers/proxies/${encodeURIComponent(safe)}`).catch(() => null);
+  const names = (Array.isArray(data?.proxies) ? data.proxies : [])
+    .map((entry) => entry?.name)
+    .filter(Boolean);
+  if (names.length) return names;
+  try {
+    const text = await fs.promises.readFile(providerFilePath(safe), "utf8");
+    return text.split(/\r?\n/)
+      .map((line) => /^-\s+name:\s*(.+?)\s*$/.exec(line)?.[1]?.replace(/^["']|["']$/g, "").trim())
+      .filter(Boolean);
+  } catch { return []; }
+}
+
+// Scope the shared latency-tested node list to each pool's own subscription.
+// A pool whose provider cannot be attributed keeps the merged list (no egress loss).
+export async function splitClashNodesByPool(nodes, poolIds) {
+  const byPool = {};
+  for (const poolId of poolIds) {
+    const names = await fetchClashProviderNodeNames(poolId);
+    if (!names.length) { byPool[poolId] = nodes; continue; }
+    const owned = new Set(names);
+    byPool[poolId] = nodes.filter((n) => owned.has(n.name));
+  }
+  return byPool;
+}
+
 // Iterate alive nodes in latency order; advance() switches the group selector
 // to the next selectable node. Returns false when the list is exhausted.
 // selectFn is injectable so the ordering logic is testable without a core.
