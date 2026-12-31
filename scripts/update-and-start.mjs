@@ -463,7 +463,7 @@ async function start(initialRelease, opts) {
     const env = {
       ...process.env,
       PORT: String(port),
-      HOSTNAME: process.env.HOSTNAME || '127.0.0.1',
+      HOSTNAME: process.env.HOSTNAME || '0.0.0.0',
       NODE_ENV: 'production',
       NEXT_TELEMETRY_DISABLED: '1',
       NEXT_PUBLIC_BASE_URL: process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
