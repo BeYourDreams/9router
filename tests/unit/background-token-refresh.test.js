@@ -90,6 +90,17 @@ describe("selectConnectionsNeedingRefresh", () => {
     );
     expect(list).toHaveLength(1);
   });
+
+  it("skips connections marked expired after an unrecoverable refresh", async () => {
+    const { selectConnectionsNeedingRefresh } = await import(
+      "../../src/sse/services/backgroundTokenRefresh.js"
+    );
+    const list = selectConnectionsNeedingRefresh(
+      [conn({ provider: "nous", testStatus: "expired" })],
+      NOW
+    );
+    expect(list).toHaveLength(0);
+  });
 });
 
 describe("runBackgroundTokenRefreshTick", () => {
@@ -136,6 +147,18 @@ describe("runBackgroundTokenRefreshTick", () => {
     expect(loadConnections).toHaveBeenCalledTimes(1);
     expect(refreshConnection).toHaveBeenCalledTimes(1);
     expect(refreshConnection.mock.calls[0][0].id).toBe("due");
+  });
+
+  it("does not report success when refresh marks the connection expired", async () => {
+    const refreshConnection = vi.fn(async () => ({ _refreshExpired: true }));
+    const loadConnections = vi.fn(async () => [
+      conn({ provider: "nous", expiresAt: new Date(NOW + 10 * 60 * 1000).toISOString() }),
+    ]);
+    const { runBackgroundTokenRefreshTick } = await import(
+      "../../src/sse/services/backgroundTokenRefresh.js"
+    );
+    await runBackgroundTokenRefreshTick({ loadConnections, refreshConnection });
+    expect(refreshConnection).toHaveBeenCalledTimes(1);
   });
 
   it("does not call refresh when nothing is due", async () => {

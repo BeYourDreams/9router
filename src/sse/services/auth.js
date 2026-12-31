@@ -138,9 +138,12 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     }
 
     const activeConnections = await getProviderConnections({ provider: connectionProviderId, isActive: true });
-    const connections = requiredAuthType
-      ? activeConnections.filter((connection) => connection.authType === requiredAuthType)
-      : activeConnections;
+    // Expired refresh tokens cannot recover without re-auth; skip them rather
+    // than routing every request through repeated invalid_grant refreshes.
+    const connections = activeConnections.filter((connection) =>
+      connection.testStatus !== "expired"
+      && (!requiredAuthType || connection.authType === requiredAuthType)
+    );
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {

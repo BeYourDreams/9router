@@ -735,7 +735,7 @@ export async function discoverConnectionModels(conn, { freeOnly = false } = {}) 
     return { error: "Model listing unavailable for this connection", status: 400 };
   }
   let result = await requestModels(conn, config, { freeOnly });
-  if (result.status === 401 && !conn.apiKey && conn.refreshToken && REFRESHABLE.has(conn.provider)) {
+  if (result.status === 401 && !conn.apiKey && conn.refreshToken && conn.testStatus !== "expired" && REFRESHABLE.has(conn.provider)) {
     const refreshed = await checkAndRefreshToken(conn.provider, conn, { force: true });
     if (refreshed.accessToken && refreshed.accessToken !== conn.accessToken) result = await requestModels(refreshed, config, { freeOnly });
   }

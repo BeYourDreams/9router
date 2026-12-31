@@ -54,6 +54,10 @@ export function selectConnectionsNeedingRefresh(connections, nowMs = Date.now())
 
     const authType = String(conn.authType || "").toLowerCase().replace(/_/g, "");
     if (authType !== "oauth") continue;
+    // An unrecoverable refresh (invalid_grant) already marked this connection
+    // expired; retrying the dead refresh token every tick just spams upstream.
+    // UI keeps it enabled so the user can reconnect via Edit Connection.
+    if (conn.testStatus === "expired") continue;
     if (!conn.refreshToken) continue;
 
     const expiresAtMs = getCredentialExpiryMs(conn);
@@ -106,7 +110,14 @@ export async function runBackgroundTokenRefreshTick(deps = {}) {
     for (let i = 0; i < due.length; i++) {
       const conn = due[i];
       try {
-        await refresh(conn);
+        const result = await refresh(conn);
+        if (result?._refreshExpired) {
+          log.warn("BG_TOKEN_REFRESH", "Connection refresh token expired; re-auth required", {
+            id: conn.id,
+            provider: conn.provider,
+          });
+          continue;
+        }
         log.info("BG_TOKEN_REFRESH", "Connection refresh finished", {
           id: conn.id,
           email: conn.email || conn.name || conn.id,
