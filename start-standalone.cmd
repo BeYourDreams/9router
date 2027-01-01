@@ -159,6 +159,8 @@ rem Start the server
 cd /d "%LOCAL_RELEASE_DIR%"
 set NODE_ENV=production
 set NEXT_TELEMETRY_DISABLED=1
+rem Bind all interfaces (* / 0.0.0.0) so LAN peers can reach the dashboard.
+rem Set HOSTNAME=127.0.0.1 here (or NINEROUTER_HOST) for local-only binding.
 if not defined HOSTNAME set HOSTNAME=0.0.0.0
 set NEXT_PUBLIC_BASE_URL=http://localhost:%PORT%
 

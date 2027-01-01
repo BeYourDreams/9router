@@ -26,6 +26,9 @@ if (process.platform === 'win32' && typeof getCACertificates === 'function') {
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = resolve(process.env.NINEROUTER_PROJECT_ROOT || resolve(SCRIPT_DIR, '..'));
 const PRODUCTION_PORT = 20128;
+// Default matches cli/cli.js and Next standalone server.js (0.0.0.0 = all interfaces).
+// Set HOSTNAME / NINEROUTER_HOST to 127.0.0.1 for local-only binding.
+const DEFAULT_HOST = '0.0.0.0';
 
 const assetName = (tag) => '9router-standalone-' + tag + '.tar.gz';
 
@@ -463,7 +466,7 @@ async function start(initialRelease, opts) {
     const env = {
       ...process.env,
       PORT: String(port),
-      HOSTNAME: process.env.HOSTNAME || '0.0.0.0',
+      HOSTNAME: process.env.NINEROUTER_HOST || process.env.HOSTNAME || DEFAULT_HOST,
       NODE_ENV: 'production',
       NEXT_TELEMETRY_DISABLED: '1',
       NEXT_PUBLIC_BASE_URL: process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:' + port,
@@ -629,7 +632,7 @@ async function selfCheck() {
     'http.createServer((req, res) => {',
     "  if (req.url === '/api/health') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ ok: true, selfCheck: true, version: '" + version + "' })); }",
     "  else res.end('ok');",
-    "}).listen(Number(process.env.PORT), process.env.HOSTNAME || '127.0.0.1');",
+    "}).listen(Number(process.env.PORT), process.env.NINEROUTER_HOST || process.env.HOSTNAME || '" + DEFAULT_HOST + "');",
     '',
   ].join('\n');
   for (const [version, name] of [['old', oldTag], ['new', tag]]) {
